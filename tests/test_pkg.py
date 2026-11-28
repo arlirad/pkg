@@ -9,6 +9,7 @@ import importlib.util
 import io
 import json
 import os
+import shutil
 import stat
 import subprocess
 import tarfile
@@ -118,15 +119,27 @@ class PackageManagerTest(unittest.TestCase):
     def run_pkg(self, *args, env=None):
         return self.run_pkg_at(self.root, *args, env=env)
 
-    def run_pkg_at(self, root, *args, env=None):
+    def run_pkg_at(self, root, *args, env=None, cwd=None, program=PKG):
         environment = None
         if env is not None:
             environment = os.environ.copy()
             environment.update(env)
         return subprocess.run(
-            [str(PKG), "--root", str(root), *args],
-            text=True, stdout=subprocess.PIPE, stderr=subprocess.PIPE, env=environment,
+            [str(program), "--root", str(root), *args],
+            text=True, stdout=subprocess.PIPE, stderr=subprocess.PIPE, env=environment, cwd=cwd,
         )
+
+    def write_fake_helper(self, path, marker):
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(
+            "#!/usr/bin/env python3\n"
+            "import sys\n"
+            f"open({str(marker)!r}, 'w').close()\n"
+            "root = sys.argv[sys.argv.index('--root') + 1]\n"
+            "sys.stdout.write('list\\0' + root + '\\0\\0\\0')\n"
+        )
+        path.chmod(0o755)
+        return path
 
     def sync_package(self, name="hello", version="1.0.0", **kwargs):
         entry = package_entry(self.repo, name, version, **kwargs)
@@ -606,6 +619,70 @@ class PackageManagerTest(unittest.TestCase):
         self.assertIn("2.0.0", result.stdout)
         result = self.run_pkg("upgrade")
         self.assertEqual(result.returncode, 0, result.stderr)
+
+    def test_cwd_build_glob_helper_is_not_executed(self):
+        marker = Path(self.temp.name) / "cwd-helper-ran"
+        self.write_fake_helper(Path(self.temp.name) / "build-evil/pkg/pkg_cli_parser", marker)
+        result = self.run_pkg_at(
+            self.root, "list", env={"PKG_GETOPT_HELPER": ""}, cwd=Path(self.temp.name)
+        )
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertFalse(marker.exists())
+
+    def test_explicit_helper_path_is_used(self):
+        marker = Path(self.temp.name) / "explicit-helper-ran"
+        helper = self.write_fake_helper(Path(self.temp.name) / "tools/pkg_cli_parser", marker)
+        result = self.run_pkg("list", env={"PKG_GETOPT_HELPER": str(helper)})
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertTrue(marker.exists())
+
+    def test_installed_sibling_helper_is_used(self):
+        install = Path(self.temp.name) / "install"
+        install.mkdir()
+        program = install / "pkg"
+        shutil.copy2(PKG, program)
+        program.chmod(0o755)
+        marker = Path(self.temp.name) / "sibling-ran"
+        self.write_fake_helper(install / "pkg_cli_parser", marker)
+        result = self.run_pkg_at(
+            self.root, "list", env={"PKG_GETOPT_HELPER": ""}, cwd=install, program=program
+        )
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertTrue(marker.exists())
+
+    def test_missing_explicit_helper_fails_without_fallback(self):
+        marker = Path(self.temp.name) / "cwd-helper-ran"
+        self.write_fake_helper(Path(self.temp.name) / "build-evil/pkg/pkg_cli_parser", marker)
+        missing = Path(self.temp.name) / "missing/pkg_cli_parser"
+        result = self.run_pkg_at(
+            self.root, "list",
+            env={"PKG_GETOPT_HELPER": str(missing)}, cwd=Path(self.temp.name),
+        )
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("configured getopt helper", result.stderr)
+        self.assertIn("not an executable file", result.stderr)
+        self.assertFalse(marker.exists())
+
+    def test_explicit_helper_wins_over_installed_sibling(self):
+        install = Path(self.temp.name) / "install"
+        install.mkdir()
+        program = install / "pkg"
+        shutil.copy2(PKG, program)
+        program.chmod(0o755)
+        sibling_marker = Path(self.temp.name) / "sibling-ran"
+        explicit_marker = Path(self.temp.name) / "explicit-ran"
+        self.write_fake_helper(install / "pkg_cli_parser", sibling_marker)
+        explicit = self.write_fake_helper(Path(self.temp.name) / "explicit/pkg_cli_parser", explicit_marker)
+        environment = os.environ.copy()
+        environment["PKG_GETOPT_HELPER"] = str(explicit)
+        result = subprocess.run(
+            [str(program), "--root", str(self.root), "list"],
+            text=True, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+            env=environment, cwd=install,
+        )
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertTrue(explicit_marker.exists())
+        self.assertFalse(sibling_marker.exists())
 
     def test_python_parser_upgrade_matches_stacked_flags(self):
         module = load_pkg_module()

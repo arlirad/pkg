@@ -1226,15 +1226,25 @@ def parse_python_cli(argv):
     return values, operation, operands
 
 
+HELPER_NAME = "pkg_cli_parser"
+
+
+def is_executable_file(path):
+    return path.is_file() and os.access(path, os.X_OK)
+
+
 def getopt_helper():
     configured = os.environ.get("PKG_GETOPT_HELPER")
     if configured:
-        return configured
-    candidates = [Path(__file__).with_name("pkg_cli_parser")]
-    candidates.extend(sorted(Path.cwd().glob("build*/pkg/pkg_cli_parser")))
-    for candidate in candidates:
-        if candidate.is_file() and os.access(candidate, os.X_OK):
-            return str(candidate)
+        helper = Path(configured)
+        if not is_executable_file(helper):
+            fail(f"configured getopt helper {configured!r} is not an executable file")
+        return str(helper)
+    installed = Path(__file__).resolve().with_name(HELPER_NAME)
+    if installed.exists():
+        if not is_executable_file(installed):
+            fail(f"installed getopt helper {installed} is not an executable file")
+        return str(installed)
     return None
 
 
