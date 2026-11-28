@@ -787,8 +787,26 @@ def check_target(root_fd, rel, owners, package):
     return True
 
 
-def write_state(state, value):
-    atomic_json_at(state.internal_fd, "state.json", value)
+def transaction_record(state, new_state, backups):
+    return {
+        "schema": 2,
+        "new_state": new_state,
+        "backups": backups,
+        "placed": [],
+        "state_backup": "state.json" if entry_stat(state.internal_fd, "state.json") is not None else None,
+    }
+
+
+def commit_state(state, txn_fd, backup_fd, journal, new_state):
+    atomic_json_at(txn_fd, "state.json", new_state)
+    backup_name = journal["state_backup"]
+    if backup_name is not None:
+        sync_directory(state.internal_fd)
+        os.replace("state.json", backup_name, src_dir_fd=state.internal_fd, dst_dir_fd=backup_fd)
+        sync_directory(state.internal_fd)
+        sync_directory(backup_fd)
+    os.replace("state.json", "state.json", src_dir_fd=txn_fd, dst_dir_fd=state.internal_fd)
+    state_commit_sync_directory(state.internal_fd)
 
 
 def target_parent(root_fd, rel):
@@ -819,13 +837,49 @@ def recovery_sync_directory(fd):
     sync_directory(fd)
 
 
+def state_commit_sync_directory(fd):
+    if os.environ.get("PKG_TEST_FAIL_STATE_COMMIT_FSYNC") == "1":
+        fail("injected state commit fsync failure")
+    sync_directory(fd)
+
+
 def recovery_replace(source_name, target_name, source_fd, target_fd):
     if os.environ.get("PKG_TEST_FAIL_RECOVERY_RESTORE") == "1":
         fail("injected recovery restore failure")
     os.replace(source_name, target_name, src_dir_fd=source_fd, dst_dir_fd=target_fd)
 
 
+def restore_transaction_state(state, backup_fd, journal):
+    backup_name = journal["state_backup"]
+    if backup_name is None:
+        info = entry_stat(state.internal_fd, "state.json")
+        if info is None:
+            return
+        if stat.S_ISLNK(info.st_mode) or not stat.S_ISREG(info.st_mode):
+            fail("cannot recover unsafe package state")
+        recovery_sync_directory(state.internal_fd)
+        os.unlink("state.json", dir_fd=state.internal_fd)
+        recovery_sync_directory(state.internal_fd)
+        return
+    backup_info = entry_stat(backup_fd, backup_name)
+    current_info = entry_stat(state.internal_fd, "state.json")
+    if backup_info is None:
+        if current_info is None or state.load() == journal["new_state"]:
+            fail("cannot recover transaction: package state backup is missing")
+        return
+    if stat.S_ISLNK(backup_info.st_mode) or not stat.S_ISREG(backup_info.st_mode):
+        fail("cannot recover unsafe package state backup")
+    if current_info is not None and (stat.S_ISLNK(current_info.st_mode) or not stat.S_ISREG(current_info.st_mode)):
+        fail("cannot recover unsafe package state")
+    recovery_sync_directory(state.internal_fd)
+    os.replace(backup_name, "state.json", src_dir_fd=backup_fd, dst_dir_fd=state.internal_fd)
+    recovery_sync_directory(state.internal_fd)
+    recovery_sync_directory(backup_fd)
+
+
 def recover_transaction_fds(state, txn_fd, backup_fd, journal):
+    if journal["schema"] == 2:
+        restore_transaction_state(state, backup_fd, journal)
     for rel in reversed(journal["placed"]):
         parent_fd, target_name = target_parent(state.root_fd, rel)
         try:
@@ -860,6 +914,13 @@ def recover_transaction_fds(state, txn_fd, backup_fd, journal):
             os.close(parent_fd)
 
 
+def rollback_or_retain(state, txn_fd, backup_fd, journal, original):
+    try:
+        recover_transaction_fds(state, txn_fd, backup_fd, journal)
+    except Exception as rollback_error:
+        raise PkgError(f"package transaction rollback failed and was retained for recovery: {rollback_error}") from original
+
+
 def recover_transactions(state):
     for entry in os.scandir(state.internal_fd):
         if entry.name.startswith(".pkg-cleanup-"):
@@ -873,8 +934,14 @@ def recover_transactions(state):
         txn_fd = os.open(entry.name, DIRECTORY_FLAGS, dir_fd=state.internal_fd)
         try:
             journal = parse_json(read_file_at(txn_fd, "journal.json", "package transaction journal"), "package transaction journal")
-            if not isinstance(journal, dict) or journal.get("schema") != 1 or not isinstance(journal.get("new_state"), dict) or not isinstance(journal.get("backups"), list) or not isinstance(journal.get("placed"), list):
+            if not isinstance(journal, dict) or journal.get("schema") not in (1, 2) or not isinstance(journal.get("new_state"), dict) or not isinstance(journal.get("backups"), list) or not isinstance(journal.get("placed"), list):
                 fail("malformed package transaction journal")
+            if journal["schema"] == 2:
+                state_backup = journal.get("state_backup")
+                if state_backup is not None and not isinstance(state_backup, str):
+                    fail("malformed package transaction state backup")
+                if state_backup is not None:
+                    safe_rel(state_backup, "transaction state backup")
             for rel in journal["placed"]:
                 safe_rel(rel, "transaction target")
             for backup in journal["backups"]:
@@ -882,8 +949,8 @@ def recover_transactions(state):
                     fail("malformed package transaction backup")
                 safe_rel(backup["path"], "transaction target")
                 safe_rel(backup["name"], "transaction backup")
-            current = state.load()
-            if current == journal["new_state"]:
+            state_info = entry_stat(state.internal_fd, "state.json")
+            if state_info is not None and state.load() == journal["new_state"]:
                 recovery_sync_directory(state.internal_fd)
                 remove_transaction_at(state.internal_fd, entry.name)
                 continue
@@ -964,12 +1031,7 @@ def install_locked(state, name, requested, architecture):
                     rel for rel in sorted(old_files | new_files) if existing_targets[rel]
                 )
             ]
-            journal = {
-                "schema": 1,
-                "new_state": new_state,
-                "backups": backup_entries,
-                "placed": [],
-            }
+            journal = transaction_record(state, new_state, backup_entries)
             transaction_journal(txn_fd, journal)
             transaction_cleanup = False
             backups = []
@@ -999,13 +1061,10 @@ def install_locked(state, name, requested, architecture):
                         sync_directory(target_parent_fd)
                     finally:
                         close_fds((source_parent_fd, target_parent_fd))
-                write_state(state, new_state)
+                commit_state(state, txn_fd, backup_fd, journal, new_state)
                 transaction_cleanup = True
-            except Exception:
-                try:
-                    recover_transaction_fds(state, txn_fd, backup_fd, journal)
-                except Exception:
-                    raise
+            except Exception as exc:
+                rollback_or_retain(state, txn_fd, backup_fd, journal, exc)
                 transaction_cleanup = True
                 raise
         finally:
@@ -1061,7 +1120,7 @@ def remove(root, name):
                 del new_state["installed"][name]
                 new_state["owners"] = {rel: owner for rel, owner in state_value["owners"].items() if owner != name}
                 entries = [{"name": str(index), "path": rel} for index, rel in enumerate(files)]
-                journal = {"schema": 1, "new_state": new_state, "backups": entries, "placed": []}
+                journal = transaction_record(state, new_state, entries)
                 transaction_journal(txn_fd, journal)
                 transaction_cleanup = False
                 try:
@@ -1075,13 +1134,10 @@ def remove(root, name):
                                 sync_directory(backup_fd)
                         finally:
                             os.close(parent_fd)
-                    write_state(state, new_state)
+                    commit_state(state, txn_fd, backup_fd, journal, new_state)
                     transaction_cleanup = True
-                except Exception:
-                    try:
-                        recover_transaction_fds(state, txn_fd, backup_fd, journal)
-                    except Exception:
-                        raise
+                except Exception as exc:
+                    rollback_or_retain(state, txn_fd, backup_fd, journal, exc)
                     transaction_cleanup = True
                     raise
             finally:

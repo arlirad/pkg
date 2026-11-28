@@ -483,6 +483,95 @@ class PackageManagerTest(unittest.TestCase):
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertFalse(transaction.exists())
 
+    def test_install_commit_fsync_failure_rolls_back_new_state_and_files(self):
+        self.sync_package()
+        result = self.run_pkg("-i", "hello", env={"PKG_TEST_FAIL_STATE_COMMIT_FSYNC": "1"})
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("injected state commit fsync failure", result.stderr)
+        self.assertFalse((self.root / "bin/hello").exists())
+        self.assertFalse((self.root / ".pkg/state.json").exists())
+        self.assertFalse(list((self.root / ".pkg").glob(".txn-*")))
+
+    def test_install_commit_fsync_failure_keeps_old_state_and_files(self):
+        one = package_entry(self.repo, "hello", "1.0.0")
+        write_index(self.repo, {"hello": {"versions": {"1.0.0": one}}})
+        self.assertEqual(self.run_pkg("sync", "--repo", str(self.repo)).returncode, 0)
+        self.assertEqual(self.run_pkg("-i", "hello").returncode, 0)
+        state_before = (self.root / ".pkg/state.json").read_bytes()
+        new = package_entry(self.repo, "hello", "2.0.0")
+        write_index(self.repo, {"hello": {"versions": {"1.0.0": one, "2.0.0": new}}})
+        self.assertEqual(self.run_pkg("sync", "--repo", str(self.repo)).returncode, 0)
+        result = self.run_pkg("-i", "hello", "2.0.0", env={"PKG_TEST_FAIL_STATE_COMMIT_FSYNC": "1"})
+        self.assertNotEqual(result.returncode, 0)
+        self.assertEqual((self.root / ".pkg/state.json").read_bytes(), state_before)
+        self.assertEqual((self.root / "bin/hello").read_text(), "hello 1.0.0\n")
+        self.assertFalse(list((self.root / ".pkg").glob(".txn-*")))
+
+    def test_install_rollback_failure_is_reported_and_recoverable(self):
+        one = package_entry(self.repo, "hello", "1.0.0")
+        write_index(self.repo, {"hello": {"versions": {"1.0.0": one}}})
+        self.assertEqual(self.run_pkg("sync", "--repo", str(self.repo)).returncode, 0)
+        self.assertEqual(self.run_pkg("-i", "hello").returncode, 0)
+        state_before = (self.root / ".pkg/state.json").read_bytes()
+        new = package_entry(self.repo, "hello", "2.0.0")
+        write_index(self.repo, {"hello": {"versions": {"1.0.0": one, "2.0.0": new}}})
+        self.assertEqual(self.run_pkg("sync", "--repo", str(self.repo)).returncode, 0)
+        result = self.run_pkg(
+            "-i", "hello", "2.0.0",
+            env={"PKG_TEST_FAIL_STATE_COMMIT_FSYNC": "1", "PKG_TEST_FAIL_RECOVERY_RESTORE": "1"},
+        )
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("rollback failed and was retained for recovery", result.stderr)
+        self.assertEqual((self.root / ".pkg/state.json").read_bytes(), state_before)
+        self.assertFalse((self.root / "bin/hello").exists())
+        transactions = list((self.root / ".pkg").glob(".txn-*"))
+        self.assertEqual(len(transactions), 1)
+        self.assertTrue((transactions[0] / "journal.json").exists())
+        result = self.run_pkg("status")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual((self.root / ".pkg/state.json").read_bytes(), state_before)
+        self.assertEqual((self.root / "bin/hello").read_text(), "hello 1.0.0\n")
+        self.assertFalse(transactions[0].exists())
+
+    def test_install_commits_state_and_files_together(self):
+        self.sync_package()
+        result = self.run_pkg("-i", "hello")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        state = json.loads((self.root / ".pkg/state.json").read_text())
+        self.assertEqual(state["installed"]["hello"]["version"], "1.0.0")
+        self.assertEqual(state["owners"]["bin/hello"], "hello")
+        self.assertEqual((self.root / "bin/hello").read_text(), "hello 1.0.0\n")
+        self.assertFalse(list((self.root / ".pkg").glob(".txn-*")))
+        result = self.run_pkg("-i", "hello", "1.0.0")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn("already installed", result.stdout)
+        self.assertEqual((self.root / ".pkg/state.json").read_text(), json.dumps(state, sort_keys=True, indent=2) + "\n")
+
+    def test_crash_after_file_placement_rolls_back_state_and_files(self):
+        self.sync_package()
+        self.assertEqual(self.run_pkg("-i", "hello").returncode, 0)
+        state = json.loads((self.root / ".pkg/state.json").read_text())
+        transaction = self.root / ".pkg/.txn-crash-state"
+        backup = transaction / "backup"
+        backup.mkdir(parents=True)
+        target = self.root / "bin/hello"
+        target.replace(backup / "0")
+        target.write_text("hello 2.0.0\n")
+        new_state = json.loads(json.dumps(state))
+        new_state["installed"]["hello"]["version"] = "2.0.0"
+        (transaction / "journal.json").write_text(json.dumps({
+            "schema": 2,
+            "new_state": new_state,
+            "backups": [{"name": "0", "path": "bin/hello"}],
+            "placed": ["bin/hello"],
+            "state_backup": "state.json",
+        }))
+        result = self.run_pkg("status")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual((self.root / "bin/hello").read_text(), "hello 1.0.0\n")
+        self.assertEqual(json.loads((self.root / ".pkg/state.json").read_text()), state)
+        self.assertFalse(transaction.exists())
+
     def test_cleanup_fsync_failure_leaves_recoverable_tombstone(self):
         state, transaction, backup, target = self.make_crash_transaction()
         result = self.run_pkg("status", env={"PKG_TEST_FAIL_CLEANUP_FSYNC": "1"})

@@ -131,15 +131,29 @@ replace Python's host `urllib` implementation.
 
 Installation extracts into a transaction staging directory, checks every
 manifest and target, and commits ownership state only after all file moves
-succeed. Files owned by another package or unmanaged files are never
-clobbered. Remove and upgrades use the same backup-and-rollback behavior.
-Recovery is fail-closed: journal evidence is retained until restoration and
-its directory syncs succeed, so an injected or real recovery failure cannot be
-reported as a successful transaction. Completed transactions are first renamed
-to a cleanup tombstone and parent-synced; startup retries tombstone removal,
-so a cleanup fsync failure cannot leave a journal-less active transaction.
+succeed. The previous `state.json` is moved into the same transaction backup
+before the new state is renamed into place, so a failure after the state write
+restores the old state and files together; a new install with no prior state
+removes the new state on rollback. Files owned by another package or unmanaged
+files are never clobbered. Remove and upgrades use the same
+backup-and-rollback behavior. Recovery is fail-closed: journal evidence is
+retained until state restoration, file restoration, and their directory syncs
+succeed, so an injected or real recovery failure cannot be reported as a
+successful transaction. Completed transactions are first renamed to a cleanup
+tombstone and parent-synced; startup retries tombstone removal, so a cleanup
+fsync failure cannot leave a journal-less active transaction.
 Ownership and installed-package state
 live under `.pkg`; package paths cannot use that reserved namespace.
+
+The transaction is crash-consistent rather than crash-atomic in the
+distributed-transaction sense: the durable commit point is the atomic rename
+of `state.json`, performed only after every file move and backup is synced. A
+crash before that rename rolls files back; a crash after it keeps the new
+state and files. A crash in between can leave either the old or the new state,
+and recovery rolls the remaining files back whenever the durable state is not
+the journaled new state. In-process failures roll both state and files back
+before reporting the error; if that rollback itself fails, the journal is
+retained and the transaction is rolled back on the next locked invocation.
 
 The supported root trust boundary requires the package root and mutable
 package descendants to be owned by the effective process UID and not writable
