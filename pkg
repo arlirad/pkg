@@ -639,6 +639,72 @@ def file_matches(root_fd, rel, digest, size):
     return hashlib.sha256(content).hexdigest() == digest
 
 
+def validate_state(value, label="package state"):
+    def malformed(detail):
+        fail(f"malformed {label}: {detail}")
+
+    if not isinstance(value, dict):
+        malformed("state must be an object")
+    missing = sorted({"schema", "installed", "owners"}.difference(value))
+    if missing:
+        malformed(f"missing required field(s): {', '.join(missing)}")
+    if value["schema"] != 1:
+        malformed(f"unsupported schema version: {value['schema']!r}")
+    installed = value.get("installed")
+    if not isinstance(installed, dict):
+        malformed("installed records must be an object")
+    owners = value.get("owners")
+    if not isinstance(owners, dict):
+        malformed("ownership records must be an object")
+    for name, package in installed.items():
+        try:
+            check_name(name)
+        except PkgError as exc:
+            malformed(f"installed package name: {exc}")
+        if not isinstance(package, dict):
+            malformed(f"installed package {name!r} must be an object")
+        missing = sorted({"version", "architecture", "sha256", "files"}.difference(package))
+        if missing:
+            malformed(f"installed package {name!r} is missing required field(s): {', '.join(missing)}")
+        try:
+            version_key(package["version"])
+        except PkgError as exc:
+            malformed(f"installed package {name!r}: {exc}")
+        try:
+            check_arch(package["architecture"])
+        except PkgError as exc:
+            malformed(f"installed package {name!r}: {exc}")
+        if not isinstance(package["sha256"], str) or not HEX_RE.fullmatch(package["sha256"]):
+            malformed(f"installed package {name!r} has an invalid SHA-256")
+        files = package["files"]
+        if not isinstance(files, list):
+            malformed(f"installed package {name!r} files must be a list")
+        seen_paths = set()
+        for index, entry in enumerate(files):
+            if not isinstance(entry, dict):
+                malformed(f"installed package {name!r} file entry {index} must be an object")
+            missing = sorted({"path", "mode"}.difference(entry))
+            if missing:
+                malformed(f"installed package {name!r} file entry {index} is missing required field(s): {', '.join(missing)}")
+            try:
+                safe_rel(entry["path"], "installed file path")
+            except PkgError as exc:
+                malformed(f"installed package {name!r}: {exc}")
+            if entry["path"] in seen_paths:
+                malformed(f"installed package {name!r} contains duplicate file path {entry['path']!r}")
+            seen_paths.add(entry["path"])
+            mode = entry["mode"]
+            if not isinstance(mode, int) or isinstance(mode, bool) or not 0 <= mode <= 0o7777:
+                malformed(f"installed package {name!r} file {entry['path']!r} has an invalid mode")
+    for path_value, owner in owners.items():
+        try:
+            safe_rel(path_value, "owned path")
+            check_name(owner)
+        except PkgError as exc:
+            malformed(f"ownership record {path_value!r}: {exc}")
+    return value
+
+
 class State:
     def __init__(self, root):
         self.root = root
@@ -651,15 +717,24 @@ class State:
         self.internal = Path(root) / ".pkg"
         self.cache = self.internal / "cache.json"
 
+    def corrupt_state_error(self, detail):
+        state_path = self.internal / "state.json"
+        return PkgError(
+            f"{detail}; {state_path} was left unchanged; restore it from a transaction "
+            f"backup (under {self.internal}/.txn-*/backup/state.json), repair it, "
+            "or deliberately remove it to discard all installed package records"
+        )
+
     def load(self):
-        value = self.load_optional("state.json", "package state")
-        if value is None:
+        try:
+            data = read_file_at(self.internal_fd, "state.json", "package state")
+        except MissingFileError:
             return {"schema": 1, "installed": {}, "owners": {}}
-        if not isinstance(value, dict) or value.get("schema") != 1 or not isinstance(value.get("installed"), dict) or not isinstance(value.get("owners"), dict):
-            fail("malformed package state")
-        for path_value, package in value["owners"].items():
-            safe_rel(path_value, "owned path")
-            check_name(package)
+        try:
+            value = parse_json(data, "package state")
+            validate_state(value)
+        except PkgError as exc:
+            raise self.corrupt_state_error(str(exc)) from None
         return value
 
     def load_optional(self, name, label):
@@ -898,7 +973,7 @@ def restore_transaction_state(state, backup_fd, journal):
         if state.load() != journal["new_state"]:
             fail("cannot recover transaction: package state changed")
         return
-    backup_name = journal["state_backup"]
+    backup_name = journal.get("state_backup")
     if backup_name is None:
         info = entry_stat(state.internal_fd, "state.json")
         if info is None:
@@ -969,6 +1044,48 @@ def rollback_or_retain(state, txn_fd, backup_fd, journal, original):
         raise PkgError(f"package transaction rollback failed and was retained for recovery: {rollback_error}") from original
 
 
+def validate_transaction_journal(journal):
+    if not isinstance(journal, dict) or journal.get("schema") not in (1, 2) or not isinstance(journal.get("new_state"), dict) or not isinstance(journal.get("backups"), list) or not isinstance(journal.get("placed"), list):
+        fail("malformed package transaction journal")
+    if journal["schema"] == 2:
+        if "state_backup" not in journal:
+            fail("malformed package transaction journal: missing state backup")
+        state_backup = journal["state_backup"]
+        if state_backup is not None and not isinstance(state_backup, str):
+            fail("malformed package transaction state backup")
+        if state_backup is not None:
+            safe_rel(state_backup, "transaction state backup")
+    for rel in journal["placed"]:
+        safe_rel(rel, "transaction target")
+    for backup in journal["backups"]:
+        if not isinstance(backup, dict) or not isinstance(backup.get("name"), str) or not isinstance(backup.get("path"), str):
+            fail("malformed package transaction backup")
+        safe_rel(backup["path"], "transaction target")
+        safe_rel(backup["name"], "transaction backup")
+    repair = journal.get("repair")
+    if repair is not None:
+        if not isinstance(repair, list) or not repair or any(not isinstance(rel, str) for rel in repair):
+            fail("malformed package transaction repair list")
+        for rel in repair:
+            safe_rel(rel, "transaction repair target")
+    repair_committed = journal.get("repair_committed", False)
+    if not isinstance(repair_committed, bool) or (repair is None and repair_committed):
+        fail("malformed package transaction repair commit flag")
+    validate_state(journal["new_state"], "package transaction journal state")
+    return journal
+
+
+def read_transaction_journal(txn_fd, path):
+    try:
+        journal = parse_json(read_file_at(txn_fd, "journal.json", "package transaction journal"), "package transaction journal")
+        return validate_transaction_journal(journal)
+    except PkgError as exc:
+        raise PkgError(
+            f"{exc}; transaction journal {path} was left unchanged; inspect the interrupted "
+            "transaction and repair or remove it after verifying package targets"
+        ) from None
+
+
 def recover_transactions(state):
     for entry in os.scandir(state.internal_fd):
         if entry.name.startswith(".pkg-cleanup-"):
@@ -981,31 +1098,9 @@ def recover_transactions(state):
             fail(f"unsafe package transaction: {entry.name}")
         txn_fd = os.open(entry.name, DIRECTORY_FLAGS, dir_fd=state.internal_fd)
         try:
-            journal = parse_json(read_file_at(txn_fd, "journal.json", "package transaction journal"), "package transaction journal")
-            if not isinstance(journal, dict) or journal.get("schema") not in (1, 2) or not isinstance(journal.get("new_state"), dict) or not isinstance(journal.get("backups"), list) or not isinstance(journal.get("placed"), list):
-                fail("malformed package transaction journal")
-            if journal["schema"] == 2:
-                state_backup = journal.get("state_backup")
-                if state_backup is not None and not isinstance(state_backup, str):
-                    fail("malformed package transaction state backup")
-                if state_backup is not None:
-                    safe_rel(state_backup, "transaction state backup")
-            for rel in journal["placed"]:
-                safe_rel(rel, "transaction target")
-            for backup in journal["backups"]:
-                if not isinstance(backup, dict) or not isinstance(backup.get("name"), str) or not isinstance(backup.get("path"), str):
-                    fail("malformed package transaction backup")
-                safe_rel(backup["path"], "transaction target")
-                safe_rel(backup["name"], "transaction backup")
+            journal = read_transaction_journal(txn_fd, entry.path)
             repair = journal.get("repair")
-            if repair is not None:
-                if not isinstance(repair, list) or not repair or any(not isinstance(rel, str) for rel in repair):
-                    fail("malformed package transaction repair list")
-                for rel in repair:
-                    safe_rel(rel, "transaction repair target")
             repair_committed = journal.get("repair_committed", False)
-            if not isinstance(repair_committed, bool) or (repair is None and repair_committed):
-                fail("malformed package transaction repair commit flag")
             state_info = entry_stat(state.internal_fd, "state.json")
             if repair is not None:
                 committed = (

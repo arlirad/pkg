@@ -282,6 +282,92 @@ class PackageManagerTest(unittest.TestCase):
                         self.assertNotEqual(result.returncode, 0)
                         self.assertIn(error, result.stderr)
 
+    def test_corrupt_state_file_fails_cleanly_and_is_preserved(self):
+        internal = self.root / ".pkg"
+        internal.mkdir(parents=True, mode=0o700)
+        os.chmod(internal, 0o700)
+        state_file = internal / "state.json"
+        cases = (
+            ("invalid-json", b"not json"),
+            ("truncated", b'{"schema": 1, "installed": {'),
+            ("non-object", b"[]"),
+            ("null", b"null"),
+            ("wrong-schema", json.dumps({"schema": 2, "installed": {}, "owners": {}}).encode()),
+            ("missing-owners", json.dumps({"schema": 1, "installed": {}}).encode()),
+            ("missing-installed-field", json.dumps({"schema": 1, "installed": {"hello": {}}, "owners": {}}).encode()),
+            ("invalid-installed-field", json.dumps({
+                "schema": 1,
+                "installed": {"hello": {"version": "1.0.0", "architecture": ARCH, "sha256": "0" * 64, "files": "bad"}},
+                "owners": {},
+            }).encode()),
+        )
+        for name, content in cases:
+            with self.subTest(case=name):
+                state_file.write_bytes(content)
+                result = self.run_pkg("list")
+                self.assertNotEqual(result.returncode, 0)
+                self.assertIn("malformed package state", result.stderr)
+                self.assertIn("left unchanged", result.stderr)
+                self.assertIn("transaction backup", result.stderr)
+                self.assertNotIn("Traceback (most recent call last)", result.stderr)
+                self.assertEqual(state_file.read_bytes(), content)
+                self.assertFalse((internal / "state.json.corrupt").exists())
+
+    def test_valid_state_with_installed_record_loads(self):
+        internal = self.root / ".pkg"
+        internal.mkdir(parents=True, mode=0o700)
+        os.chmod(internal, 0o700)
+        state = {
+            "schema": 1,
+            "installed": {
+                "hello": {
+                    "version": "1.0.0",
+                    "architecture": ARCH,
+                    "sha256": "0" * 64,
+                    "files": [{"path": "bin/hello", "mode": 0o755}],
+                },
+            },
+            "owners": {"bin/hello": "hello"},
+        }
+        (internal / "state.json").write_text(json.dumps(state))
+        result = self.run_pkg("list")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(result.stdout.strip(), "hello 1.0.0")
+
+    def test_corrupt_transaction_journal_fails_cleanly_and_is_preserved(self):
+        internal = self.root / ".pkg"
+        internal.mkdir(parents=True, mode=0o700)
+        os.chmod(internal, 0o700)
+        transaction = internal / ".txn-corrupt"
+        transaction.mkdir()
+        journal = transaction / "journal.json"
+        empty_state = {"schema": 1, "installed": {}, "owners": {}}
+        cases = (
+            ("invalid-json", b"{"),
+            ("missing-state-backup", json.dumps({
+                "schema": 2,
+                "new_state": empty_state,
+                "backups": [],
+                "placed": [],
+            }).encode()),
+            ("invalid-new-state", json.dumps({
+                "schema": 2,
+                "new_state": {"schema": 1, "installed": {"hello": {}}, "owners": {}},
+                "backups": [],
+                "placed": [],
+                "state_backup": None,
+            }).encode()),
+        )
+        for name, content in cases:
+            with self.subTest(case=name):
+                journal.write_bytes(content)
+                result = self.run_pkg("list")
+                self.assertNotEqual(result.returncode, 0)
+                self.assertIn("transaction journal", result.stderr)
+                self.assertNotIn("Traceback (most recent call last)", result.stderr)
+                self.assertEqual(journal.read_bytes(), content)
+                self.assertTrue(transaction.exists())
+
     def test_unreadable_state_file_fails_closed(self):
         internal = self.root / ".pkg"
         internal.mkdir(parents=True, mode=0o700)
