@@ -21,6 +21,16 @@ static int error_option(const char* option, const char* suffix) {
     return 1;
 }
 
+static int error_ambiguous_operand(const char* operand) {
+    fputs("ambiguous operand '", stderr);
+    fputs(operand, stderr);
+    fputs("': names an operation; use '--' before a package name that matches an "
+          "operation\n",
+          stderr);
+
+    return 1;
+}
+
 static int error_conflicting_flags(int actions) {
     fputs("conflicting short flags: -", stderr);
 
@@ -83,6 +93,12 @@ static int set_long_option(int argc, char* const argv[], int* index, const char*
     return 0;
 }
 
+static int is_operation(const char* value) {
+    return strcmp(value, "sync") == 0 || strcmp(value, "install") == 0 ||
+           strcmp(value, "remove") == 0 || strcmp(value, "list") == 0 ||
+           strcmp(value, "status") == 0 || strcmp(value, "upgrade") == 0;
+}
+
 static int emit(const char* operation, const char* root, const char* repo,
                 const char* arch, int operand_count, char* const operands[]) {
     fputs(operation, stdout);
@@ -113,14 +129,26 @@ int main(int argc, char** argv) {
     int operand_count = 0;
     int ended         = 0;
     int actions       = 0;
+    int help          = 0;
+    int positional    = 0;
     int option;
 
     const char* operation = NULL;
+    const char* ambiguous = NULL;
 
     option_argv[0] = argv[0];
 
     for (int index = 1; index < argc; ++index) {
+        if (!ended && strcmp(argv[index], "--help") == 0) {
+            help = 1;
+
+            break;
+        }
+
         if (!ended && strcmp(argv[index], "--") == 0) {
+            if (index + 1 >= argc)
+                return error_text("-- must be followed by at least one operand");
+
             ended = 1;
 
             continue;
@@ -140,19 +168,23 @@ int main(int argc, char** argv) {
             continue;
         }
 
-        if (!ended &&
-            (strcmp(argv[index], "sync") == 0 || strcmp(argv[index], "install") == 0 ||
-             strcmp(argv[index], "remove") == 0 || strcmp(argv[index], "list") == 0 ||
-             strcmp(argv[index], "status") == 0 || strcmp(argv[index], "upgrade") == 0)) {
-            if (operation != NULL)
-                return error_text("conflicting operations");
+        if (!ended && is_operation(argv[index])) {
+            if (operation != NULL || option_argc > 1 || positional != 0) {
+                if (ambiguous == NULL)
+                    ambiguous = argv[index];
+            }
+            else {
+                operation = argv[index];
+            }
 
-            operation = argv[index];
+            ++positional;
 
             continue;
         }
 
         operands[operand_count++] = argv[index];
+
+        ++positional;
     }
 
     option_argv[option_argc] = NULL;
@@ -181,6 +213,12 @@ int main(int argc, char** argv) {
         else if (option == 'u')
             actions |= 8;
     }
+
+    if (help)
+        return emit("help", NULL, NULL, NULL, 0, NULL);
+
+    if (ambiguous != NULL)
+        return error_ambiguous_operand(ambiguous);
 
     if (operation != NULL && actions != 0)
         return error_text("conflicting operations");

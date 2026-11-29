@@ -31,8 +31,21 @@ by install; `-u` and `upgrade` use the cached repository without syncing, while
 extra operands, and missing `--repo` for a sync operation fail before any
 package operation. The long `list`, `status`, and `upgrade` commands remain
 available.
-Use `--` before an operand that begins with `-`; package names and versions
-still must satisfy their respective syntax.
+
+The operation is the first positional argument before `--`. A positional
+argument after the operation that spells an operation name is ambiguous and is
+rejected with an error, so package names that match an operation must follow
+the `--` separator:
+
+```sh
+./pkg/pkg --root build/tmp/pkg-root install -- install
+./pkg/pkg --root build/tmp/pkg-root remove -- remove
+```
+
+Everything after `--` is an operand verbatim; this also covers operands that
+begin with `-`, and `--` must be followed by at least one operand. Package
+names and versions still must satisfy their respective syntax. `--help` prints
+this grammar.
 
 The CLI grammar can be provided by the C `pkg_cli_parser` helper. `pkg` uses
 `PKG_GETOPT_HELPER` when set (failing if it is not an executable file),

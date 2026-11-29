@@ -1294,6 +1294,36 @@ SHORT_ACTIONS = frozenset("siur")
 SHORT_ACTION_ORDER = ("s", "i", "u", "r")
 LONG_OPERATIONS = frozenset(("sync", "install", "remove", "list", "status", "upgrade"))
 
+USAGE = """usage: pkg [OPTIONS] OPERATION [--] [OPERAND...]
+
+Operations:
+  sync                     validate and cache the repository index (requires --repo)
+  install NAME [VERSION]   install a package
+  remove NAME              remove an installed package
+  list                     list installed packages
+  status                   show package root status
+  upgrade                  upgrade installed packages
+  -s, -i, -r, -u           short operation flags; -si and -su combine sync
+                           with install and upgrade
+
+Options:
+  --root DIR               package root (default: build/tmp/pkg-root)
+  --repo URL|DIR           repository index (required by sync)
+  --arch ARCH              target CPU architecture
+  --help                   print this help
+
+The operation is the first positional argument before '--'. A positional
+argument after the operation that spells an operation name is ambiguous and is
+rejected with an error. Use '--' to pass a package name that matches an
+operation:
+
+  pkg install -- install
+  pkg remove -- remove
+
+Everything after '--' is an operand verbatim, and '--' must be followed by at
+least one operand.
+"""
+
 
 def normalize_actions(actions):
     if not actions:
@@ -1329,12 +1359,20 @@ def parse_python_cli(argv):
     }
     actions = set()
     long_operation = None
+    ambiguous_operand = None
     operands = []
     end_options = False
+    help_requested = False
+    positional = 0
     index = 0
     while index < len(argv):
         value = argv[index]
+        if not end_options and value == "--help":
+            help_requested = True
+            break
         if not end_options and value == "--":
+            if index + 1 >= len(argv):
+                fail("-- must be followed by at least one operand")
             end_options = True
             index += 1
             continue
@@ -1363,16 +1401,24 @@ def parse_python_cli(argv):
             index += 1
             continue
         if not end_options and value in LONG_OPERATIONS:
-            if long_operation is not None:
-                fail(f"conflicting operations: {long_operation} and {value}")
-            if actions:
-                flags = "".join(flag for flag in SHORT_ACTION_ORDER if flag in actions)
-                fail(f"conflicting operations: -{flags} and {value}")
-            long_operation = value
+            if long_operation is not None or actions or positional != 0:
+                if ambiguous_operand is None:
+                    ambiguous_operand = value
+            else:
+                long_operation = value
+            positional += 1
             index += 1
             continue
         operands.append(value)
+        positional += 1
         index += 1
+    if help_requested:
+        return values, "help", []
+    if ambiguous_operand is not None:
+        fail(
+            f"ambiguous operand {ambiguous_operand!r}: names an operation; "
+            "use '--' before a package name that matches an operation"
+        )
     operation = long_operation or normalize_actions(actions)
     if operation is None:
         fail("an operation is required (use -s, -i, -r, -si, or -su)")
@@ -1437,6 +1483,9 @@ def parse_cli(argv):
 def main(argv):
     try:
         values, operation, operands = parse_cli(argv)
+        if operation == "help":
+            print(USAGE, end="")
+            return 0
         root = ensure_root(values["root"])
         state = State(root)
         with state.lock():

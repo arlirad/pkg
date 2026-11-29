@@ -470,6 +470,73 @@ class PackageManagerTest(unittest.TestCase):
         self.assertNotEqual(result.returncode, 0)
         self.assertIn("unknown short flag: -h", result.stderr)
 
+    def sync_operation_named_packages(self):
+        names = ("sync", "install", "remove", "list", "status", "upgrade")
+        packages = {
+            name: {"versions": {"1.0.0": package_entry(self.repo, name, "1.0.0")}}
+            for name in names
+        }
+        write_index(self.repo, packages)
+        result = self.run_pkg("sync", "--repo", str(self.repo))
+        self.assertEqual(result.returncode, 0, result.stderr)
+        return names
+
+    def test_operation_names_are_available_as_packages_after_separator(self):
+        names = self.sync_operation_named_packages()
+        for name in names:
+            with self.subTest(name=name):
+                result = self.run_pkg("install", "--", name)
+                self.assertEqual(result.returncode, 0, result.stderr)
+                self.assertIn(f"installed {name} 1.0.0", result.stdout)
+                self.assertEqual((self.root / "bin" / name).read_text(), f"{name} 1.0.0\n")
+        listed = self.run_pkg("list")
+        self.assertEqual(listed.returncode, 0, listed.stderr)
+        self.assertEqual(listed.stdout.splitlines(), [f"{name} 1.0.0" for name in sorted(names)])
+        for name in names:
+            with self.subTest(name=name):
+                result = self.run_pkg("remove", "--", name)
+                self.assertEqual(result.returncode, 0, result.stderr)
+                self.assertFalse((self.root / "bin" / name).exists())
+        state = json.loads((self.root / ".pkg/state.json").read_text())
+        self.assertEqual(state["installed"], {})
+
+    def test_operation_name_without_separator_stays_an_operation(self):
+        self.sync_operation_named_packages()
+        result = self.run_pkg("list")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(result.stdout.strip(), "")
+        for operation, name in (
+            ("install", "install"),
+            ("remove", "status"),
+            ("install", "list"),
+            ("-i", "install"),
+        ):
+            with self.subTest(operation=operation, name=name):
+                result = self.run_pkg(operation, name)
+                self.assertNotEqual(result.returncode, 0)
+                self.assertIn(f"ambiguous operand '{name}'", result.stderr)
+                self.assertIn("use '--'", result.stderr)
+                self.assertFalse((self.root / "bin" / name).exists())
+
+    def test_separator_requires_an_operand(self):
+        for command in (("install", "--"), ("list", "--"), ("--",)):
+            with self.subTest(command=command):
+                result = self.run_pkg(*command)
+                self.assertNotEqual(result.returncode, 0)
+                self.assertIn("-- must be followed by at least one operand", result.stderr)
+                self.assertFalse(self.root.exists())
+
+    def test_help_documents_the_separator_grammar(self):
+        result = self.run_pkg("--help")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn("pkg install -- install", result.stdout)
+        self.assertIn("pkg remove -- remove", result.stdout)
+        self.assertIn("least one operand", result.stdout)
+        self.assertFalse(self.root.exists())
+        result = self.run_pkg("install", "--", "--help")
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("invalid package name", result.stderr)
+
     def test_parent_symlink_escape_is_rejected(self):
         self.sync_package()
         outside = Path(self.temp.name) / "outside"
