@@ -461,6 +461,11 @@ class PackageManagerTest(unittest.TestCase):
         result = self.run_pkg("-i", "hello", "not-a-version")
         self.assertNotEqual(result.returncode, 0)
         self.assertIn("invalid version", result.stderr)
+        for version in ("1.0.0-01", "1.0.0-", "1.0.0-a..b", "1.0.0-a_b"):
+            result = self.run_pkg("-i", "hello", version)
+            self.assertNotEqual(result.returncode, 0)
+            self.assertIn("invalid version", result.stderr)
+            self.assertIn(version, result.stderr)
         result = self.run_pkg("-i", "-hello")
         self.assertNotEqual(result.returncode, 0)
         self.assertIn("unknown short flag: -h", result.stderr)
@@ -895,6 +900,67 @@ class PackageManagerTest(unittest.TestCase):
         self.assertEqual(operation, "sync-upgrade")
         self.assertEqual(values["repo"], "repo")
         self.assertEqual(operands, [])
+
+
+class VersionValidationTest(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        cls.module = load_pkg_module()
+
+    def assert_rejected(self, version, *fragments):
+        with self.assertRaises(self.module.PkgError) as caught:
+            self.module.version_key(version)
+        message = str(caught.exception)
+        self.assertIn("invalid version", message)
+        for fragment in fragments:
+            self.assertIn(fragment, message)
+
+    def test_valid_prereleases_and_build_metadata_are_accepted(self):
+        versions = (
+            "1.0.0-0",
+            "1.0.0-alpha",
+            "1.0.0-alpha.1",
+            "1.0.0-0.3.7",
+            "1.0.0-x.7.z.92",
+            "1.0.0-0A",
+            "1.0.0+001",
+            "1.0.0-alpha.1+build.001",
+        )
+        for version in versions:
+            with self.subTest(version=version):
+                self.assertIsInstance(self.module.version_key(version), tuple)
+
+    def test_prerelease_precedence_ignores_build_metadata(self):
+        ordered = (
+            "1.0.0-alpha",
+            "1.0.0-alpha.1",
+            "1.0.0-alpha.beta",
+            "1.0.0-beta",
+            "1.0.0-beta.2",
+            "1.0.0-beta.11",
+            "1.0.0-rc.1",
+            "1.0.0",
+        )
+        keys = [self.module.version_key(version) for version in ordered]
+        self.assertEqual(keys, sorted(keys))
+        self.assertEqual(self.module.version_key("1.0.0+001"), self.module.version_key("1.0.0"))
+
+    def test_invalid_prerelease_identifiers_are_rejected(self):
+        cases = (
+            ("1.0.0-01", "numeric prerelease identifier '01'", "leading zeros"),
+            ("1.0.0-", "empty prerelease identifier"),
+            ("1.0.0-a..b", "empty prerelease identifier"),
+            ("1.0.0-a_b", "invalid prerelease identifier 'a_b'"),
+            ("1.0.0-α", "invalid prerelease identifier 'α'"),
+        )
+        for version, *fragments in cases:
+            with self.subTest(version=version):
+                self.assert_rejected(version, *fragments)
+
+    def test_invalid_build_metadata_identifiers_are_rejected(self):
+        for version in ("1.0.0+", "1.0.0+a..b", "1.0.0+a_b"):
+            with self.subTest(version=version):
+                self.assert_rejected(version, "build metadata identifier")
 
 
 if __name__ == "__main__":

@@ -103,7 +103,8 @@ The repository is static JSON plus immutable gzip-compressed tar archives:
 }
 ```
 
-Versions use `major.minor.patch` with an optional SemVer-style prerelease.
+Versions use `major.minor.patch` with an optional SemVer 2.0.0 prerelease
+and build metadata.
 Each archive contains a root `package.json`:
 
 ```json
