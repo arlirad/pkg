@@ -34,6 +34,11 @@ available.
 Use `--` before an operand that begins with `-`; package names and versions
 still must satisfy their respective syntax.
 
+The CLI grammar can be provided by the C `pkg_cli_parser` helper. `pkg` uses
+`PKG_GETOPT_HELPER` when set (failing if it is not an executable file),
+otherwise an executable helper installed next to the script, and otherwise the
+built-in Python parser. It never searches the working directory for a helper.
+
 The target is a CPU architecture, not a generic ABI: `x86_64`, `aarch64`,
 and `riscv64` are examples. The prototype detects the host CPU through
 `platform.machine()` (or the `ASTIA_MACHINE_ARCH` integration hook), but
