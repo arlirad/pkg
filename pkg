@@ -3,6 +3,7 @@
 # Copyright (c) 2026 Arlirad
 
 import copy
+import errno
 import fcntl
 import hashlib
 import io
@@ -268,6 +269,17 @@ def safe_rel(value, label="path"):
     if parts[0] == ".pkg":
         fail(f"reserved {label}: {value!r}")
     return "/".join(parts)
+
+
+def safe_member_rel(member):
+    name = member.name
+    trailing = name.endswith("/")
+    if not (member.isdir() or trailing):
+        return safe_rel(name, "archive member")
+    rel = safe_rel(name[:-1] if trailing else name, "archive member")
+    if not member.isdir():
+        fail(f"archive member has a trailing slash but is not a directory: {rel}")
+    return rel
 
 
 def check_name(value):
@@ -539,7 +551,7 @@ def verify_manifest(data, name, version, metadata, stage_fd):
             member_count += 1
             if member_count > MAX_ARCHIVE_MEMBERS:
                 fail("package archive has too many members")
-            rel = safe_rel(member.name, "archive member")
+            rel = safe_member_rel(member)
             if member.isdir():
                 if rel in payload or rel in directories:
                     fail(f"duplicate archive member: {rel}")
@@ -618,10 +630,11 @@ def verify_manifest(data, name, version, metadata, stage_fd):
             sync_directory(parent_fd)
         finally:
             os.close(parent_fd)
-    return [
+    files = [
         {"path": path, "mode": mode, "sha256": digest, "size": len(payload[path])}
         for path, (digest, mode) in sorted(expected.items())
     ]
+    return files, sorted(directories)
 
 
 def file_matches(root_fd, rel, digest, size):
@@ -904,6 +917,7 @@ def transaction_record(state, new_state, backups, repair=None):
         "new_state": new_state,
         "backups": backups,
         "placed": [],
+        "created_directories": [],
         "state_backup": "state.json" if entry_stat(state.internal_fd, "state.json") is not None else None,
     }
     if repair is not None:
@@ -925,6 +939,28 @@ def commit_state(state, txn_fd, backup_fd, journal, new_state):
 
 def target_parent(root_fd, rel):
     return open_parent_at(root_fd, rel, create=True)
+
+
+def ensure_directory_at(root_fd, rel):
+    created = []
+    parts = rel.split("/")
+    current = os.dup(root_fd)
+    try:
+        for index, name in enumerate(parts):
+            path = "/".join(parts[:index + 1])
+            info = entry_stat(current, name)
+            if info is not None and not stat.S_ISDIR(info.st_mode):
+                fail(f"package target is not a directory: {path}")
+            missing = info is None
+            child = open_directory_at(current, name, create=missing)
+            os.close(current)
+            current = child
+            if missing:
+                created.append(path)
+        return created
+    except Exception:
+        os.close(current)
+        raise
 
 
 def target_exists(parent_fd, name):
@@ -1035,6 +1071,18 @@ def recover_transaction_fds(state, txn_fd, backup_fd, journal):
             recovery_sync_directory(backup_fd)
         finally:
             os.close(parent_fd)
+    for rel in sorted(journal.get("created_directories", ()), reverse=True):
+        parent_fd, target_name = target_parent(state.root_fd, rel)
+        try:
+            try:
+                os.rmdir(target_name, dir_fd=parent_fd)
+            except OSError as exc:
+                if exc.errno not in (errno.ENOENT, errno.ENOTEMPTY):
+                    fail(f"cannot recover package directory: {rel}: {exc}")
+            else:
+                recovery_sync_directory(parent_fd)
+        finally:
+            os.close(parent_fd)
 
 
 def rollback_or_retain(state, txn_fd, backup_fd, journal, original):
@@ -1057,6 +1105,11 @@ def validate_transaction_journal(journal):
             safe_rel(state_backup, "transaction state backup")
     for rel in journal["placed"]:
         safe_rel(rel, "transaction target")
+    created_directories = journal.get("created_directories", [])
+    if not isinstance(created_directories, list):
+        fail("malformed package transaction directories")
+    for rel in created_directories:
+        safe_rel(rel, "transaction directory")
     for backup in journal["backups"]:
         if not isinstance(backup, dict) or not isinstance(backup.get("name"), str) or not isinstance(backup.get("path"), str):
             fail("malformed package transaction backup")
@@ -1168,7 +1221,7 @@ def install_locked(state, name, requested, architecture):
         stage_fd = os.open("stage", DIRECTORY_FLAGS, dir_fd=txn_fd)
         backup_fd = os.open("backup", DIRECTORY_FLAGS, dir_fd=txn_fd)
         try:
-            files = verify_manifest(archive, name, version, metadata, stage_fd)
+            files, directories = verify_manifest(archive, name, version, metadata, stage_fd)
             owners = state_value["owners"]
             old_package = state_value["installed"].get(name)
             old_files = {entry["path"] for entry in old_package.get("files", [])} if old_package else set()
@@ -1233,6 +1286,10 @@ def install_locked(state, name, requested, architecture):
                             sync_directory(backup_fd)
                     finally:
                         os.close(parent_fd)
+                for rel in directories:
+                    for created in ensure_directory_at(state.root_fd, rel):
+                        journal["created_directories"].append(created)
+                        transaction_journal(txn_fd, journal)
                 for file in files_to_place:
                     rel = file["path"]
                     journal["placed"].append(rel)

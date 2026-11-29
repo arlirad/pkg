@@ -30,7 +30,36 @@ def locale_env(locale):
     return {"LC_ALL": locale, "LANG": locale}
 
 
-def make_archive(repo, name, version, files, bad_manifest_path=None, archive_name=None):
+def write_archive(path, manifest, entries, directories=(), extra_members=(), directories_first=False):
+    def add_directories(archive):
+        for name in directories:
+            info = tarfile.TarInfo(name)
+            info.type = tarfile.DIRTYPE
+            info.mode = 0o755
+            archive.addfile(info)
+
+    def add_entries(archive):
+        for entry in entries:
+            info = tarfile.TarInfo(entry["path"])
+            info.mode = entry["mode"]
+            info.size = len(entry["data"])
+            archive.addfile(info, io.BytesIO(entry["data"]))
+
+    with tarfile.open(path, "w:gz") as archive:
+        manifest_data = json.dumps(manifest, sort_keys=True).encode()
+        info = tarfile.TarInfo("package.json")
+        info.size = len(manifest_data)
+        archive.addfile(info, io.BytesIO(manifest_data))
+        if directories_first:
+            add_directories(archive)
+        add_entries(archive)
+        if not directories_first:
+            add_directories(archive)
+        for info, data in extra_members:
+            archive.addfile(info, io.BytesIO(data) if data is not None else None)
+
+
+def make_archive(repo, name, version, files, bad_manifest_path=None, archive_name=None, directories=(), extra_members=(), directories_first=False):
     payload = []
     for path, content in files.items():
         data = content.encode()
@@ -46,27 +75,10 @@ def make_archive(repo, name, version, files, bad_manifest_path=None, archive_nam
         "version": version,
         "files": [{key: entry[key] for key in ("path", "sha256", "mode")} for entry in payload],
     }
-    path = repo / f"{archive_name or name}-{version}.tar.gz"
-    with tarfile.open(path, "w:gz") as archive:
-        manifest_data = json.dumps(manifest, sort_keys=True).encode()
-        info = tarfile.TarInfo("package.json")
-        info.size = len(manifest_data)
-        archive.addfile(info, io.BytesIO(manifest_data))
-        for entry in payload:
-            info = tarfile.TarInfo(entry["path"])
-            info.mode = entry["mode"]
-            info.size = len(entry["data"])
-            archive.addfile(info, io.BytesIO(entry["data"]))
     if bad_manifest_path:
-        with tarfile.open(path, "w:gz") as archive:
-            manifest_data = json.dumps({**manifest, "files": [{**manifest["files"][0], "path": bad_manifest_path}]}).encode()
-            info = tarfile.TarInfo("package.json")
-            info.size = len(manifest_data)
-            archive.addfile(info, io.BytesIO(manifest_data))
-            for entry in payload:
-                info = tarfile.TarInfo(entry["path"])
-                info.size = len(entry["data"])
-                archive.addfile(info, io.BytesIO(entry["data"]))
+        manifest = {**manifest, "files": [{**manifest["files"][0], "path": bad_manifest_path}]}
+    path = repo / f"{archive_name or name}-{version}.tar.gz"
+    write_archive(path, manifest, payload, directories, extra_members, directories_first)
     return path
 
 
@@ -222,6 +234,98 @@ class PackageManagerTest(unittest.TestCase):
         result = self.run_pkg("install", "evil")
         self.assertNotEqual(result.returncode, 0)
         self.assertFalse((Path(self.temp.name) / "escape").exists())
+
+    def test_directory_members_install(self):
+        archive = make_archive(
+            self.repo, "hello", "1.0.0", {"bin/hello": "hello\n", "share/doc/readme": "doc\n"},
+            directories=("bin/", "share/"), directories_first=True,
+        )
+        entry = package_entry(self.repo, "hello", "1.0.0", archive=archive)
+        write_index(self.repo, {"hello": {"versions": {"1.0.0": entry}}})
+        self.assertEqual(self.run_pkg("sync", "--repo", str(self.repo)).returncode, 0)
+        result = self.run_pkg("-i", "hello")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertTrue((self.root / "bin/hello").is_file())
+        self.assertTrue((self.root / "share/doc/readme").is_file())
+
+    def test_directory_member_after_child_file_installs(self):
+        archive = make_archive(
+            self.repo, "hello", "1.0.0", {"bin/hello": "hello\n"},
+            directories=("bin/",),
+        )
+        entry = package_entry(self.repo, "hello", "1.0.0", archive=archive)
+        write_index(self.repo, {"hello": {"versions": {"1.0.0": entry}}})
+        self.assertEqual(self.run_pkg("sync", "--repo", str(self.repo)).returncode, 0)
+        result = self.run_pkg("-i", "hello")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertTrue((self.root / "bin/hello").is_file())
+
+    def test_explicit_empty_directory_member_installs(self):
+        (self.root / "existing").mkdir(parents=True)
+        archive = make_archive(
+            self.repo, "hello", "1.0.0", {"bin/hello": "hello\n"},
+            directories=("empty/nested/", "existing/"),
+        )
+        entry = package_entry(self.repo, "hello", "1.0.0", archive=archive)
+        write_index(self.repo, {"hello": {"versions": {"1.0.0": entry}}})
+        self.assertEqual(self.run_pkg("sync", "--repo", str(self.repo)).returncode, 0)
+        result = self.run_pkg("-i", "hello")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertTrue((self.root / "empty/nested").is_dir())
+        self.assertTrue((self.root / "existing").is_dir())
+
+    def test_directory_member_with_file_type_is_rejected(self):
+        data = b"evil\n"
+        info = tarfile.TarInfo("bin/")
+        info.size = len(data)
+        archive = make_archive(
+            self.repo, "evil", "1.0.0", {"bin/evil": "evil\n"}, extra_members=[(info, data)],
+        )
+        entry = package_entry(self.repo, "evil", "1.0.0", archive=archive)
+        write_index(self.repo, {"evil": {"versions": {"1.0.0": entry}}})
+        self.assertEqual(self.run_pkg("sync", "--repo", str(self.repo)).returncode, 0)
+        result = self.run_pkg("install", "evil")
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("trailing slash but is not a directory", result.stderr)
+        self.assertFalse((self.root / "bin/evil").exists())
+
+    def test_unsafe_directory_members_are_rejected(self):
+        cases = {
+            "/": "invalid archive member",
+            "./": "unsafe archive member",
+            "/etc/": "unsafe archive member",
+            "../escape/": "unsafe archive member",
+            "bin\\evil/": "unsafe archive member",
+        }
+        for index, (member, expected) in enumerate(cases.items()):
+            with self.subTest(member=member):
+                package = f"evil{index}"
+                archive = make_archive(
+                    self.repo, package, "1.0.0", {"bin/evil": "evil\n"}, directories=(member,),
+                )
+                entry = package_entry(self.repo, package, "1.0.0", archive=archive)
+                write_index(self.repo, {package: {"versions": {"1.0.0": entry}}})
+                self.assertEqual(self.run_pkg("sync", "--repo", str(self.repo)).returncode, 0)
+                result = self.run_pkg("install", package)
+                self.assertNotEqual(result.returncode, 0)
+                self.assertIn(expected, result.stderr)
+                self.assertFalse((self.root / "bin/evil").exists())
+                self.assertFalse((Path(self.temp.name) / "escape").exists())
+
+    def test_duplicate_directory_member_is_rejected(self):
+        for index, directories in enumerate((("bin/", "bin/"), ("bin/", "bin"))):
+            with self.subTest(directories=directories):
+                package = f"evil{index}"
+                archive = make_archive(
+                    self.repo, package, "1.0.0", {"bin/evil": "evil\n"}, directories=directories,
+                )
+                entry = package_entry(self.repo, package, "1.0.0", archive=archive)
+                write_index(self.repo, {package: {"versions": {"1.0.0": entry}}})
+                self.assertEqual(self.run_pkg("sync", "--repo", str(self.repo)).returncode, 0)
+                result = self.run_pkg("install", package)
+                self.assertNotEqual(result.returncode, 0)
+                self.assertIn("duplicate archive member", result.stderr)
+                self.assertFalse((self.root / "bin/evil").exists())
 
     def test_clobber_and_rollback(self):
         self.sync_package()
@@ -716,6 +820,21 @@ class PackageManagerTest(unittest.TestCase):
         self.assertEqual((self.root / ".pkg/state.json").read_bytes(), state_before)
         self.assertEqual((self.root / "bin/hello").read_text(), "hello 1.0.0\n")
         self.assertFalse(transactions[0].exists())
+
+    def test_install_rollback_removes_created_directories(self):
+        archive = make_archive(
+            self.repo, "hello", "1.0.0", {"bin/hello": "hello\n"},
+            directories=("bin/", "empty/nested/"),
+        )
+        entry = package_entry(self.repo, "hello", "1.0.0", archive=archive)
+        write_index(self.repo, {"hello": {"versions": {"1.0.0": entry}}})
+        self.assertEqual(self.run_pkg("sync", "--repo", str(self.repo)).returncode, 0)
+        result = self.run_pkg("-i", "hello", env={"PKG_TEST_FAIL_STATE_COMMIT_FSYNC": "1"})
+        self.assertNotEqual(result.returncode, 0)
+        self.assertFalse((self.root / "bin").exists())
+        self.assertFalse((self.root / "empty").exists())
+        self.assertFalse((self.root / ".pkg/state.json").exists())
+        self.assertFalse(list((self.root / ".pkg").glob(".txn-*")))
 
     def test_install_commits_state_and_files_together(self):
         self.sync_package()

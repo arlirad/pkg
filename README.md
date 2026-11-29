@@ -131,11 +131,22 @@ Each archive contains a root `package.json`:
 }
 ```
 
-Only regular files and directories are accepted. Paths are relative,
-normalized POSIX paths; `..`, absolute paths, symlinks, hard links, devices,
-duplicate members, and `.pkg` paths are rejected. Package scripts are never
-executed. Dependencies are validated as metadata but installation is deferred
-when a non-empty dependency list is encountered.
+Only regular files and directories are accepted. A member is a directory when
+the archive marks it as one (tar type `5`), and the conventional trailing `/`
+is optional: `bin/` and `bin` both name the directory `bin`. A trailing `/` is
+accepted on directory members only; a non-directory member whose name ends in
+`/` is rejected instead of being silently treated as a directory. Paths are
+relative, normalized POSIX paths; `..` and `.` segments, absolute paths,
+backslashes, symlinks, hard links, devices, duplicate members (also after
+trailing-slash normalization), and `.pkg` paths are rejected. An entry that
+normalizes to the package root (`/` or `./`) is rejected. Archive order does
+not matter: a directory member may appear before or after the files beneath
+it. Explicit directory members are created with mode `0755` when missing, an
+existing directory of the same name is accepted unchanged, and a non-directory
+at that path is rejected. Directory members are not recorded in ownership
+state, so removing a package leaves the directories it created in place.
+Package scripts are never executed. Dependencies are validated as metadata but
+installation is deferred when a non-empty dependency list is encountered.
 
 ## Trust and transactions
 
