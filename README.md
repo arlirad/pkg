@@ -147,6 +147,14 @@ succeed, so an injected or real recovery failure cannot be reported as a
 successful transaction. Completed transactions are first renamed to a cleanup
 tombstone and parent-synced; startup retries tombstone removal, so a cleanup
 fsync failure cannot leave a journal-less active transaction.
+
+Reinstalling the already-installed version, architecture, and archive does not
+trust the installed bytes blindly. Every installed target is compared with its
+archive manifest entry by file length and SHA-256; matching files are left
+untouched (their inode and timestamps are preserved), while missing or
+mismatched files are replaced through the normal transaction and the repaired
+paths are reported. A reinstall therefore reports either `repaired 0 file(s)`
+or the exact paths it restored.
 Ownership and installed-package state
 live under `.pkg`; package paths cannot use that reserved namespace.
 

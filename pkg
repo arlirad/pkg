@@ -600,7 +600,25 @@ def verify_manifest(data, name, version, metadata, stage_fd):
             sync_directory(parent_fd)
         finally:
             os.close(parent_fd)
-    return [{"path": path, "mode": mode} for path, (_, mode) in sorted(expected.items())]
+    return [
+        {"path": path, "mode": mode, "sha256": digest, "size": len(payload[path])}
+        for path, (digest, mode) in sorted(expected.items())
+    ]
+
+
+def file_matches(root_fd, rel, digest, size):
+    try:
+        parent_fd, target_name = open_parent_at(root_fd, rel, create=False)
+    except FileNotFoundError:
+        return False
+    try:
+        info = entry_stat(parent_fd, target_name)
+        if info is None or not stat.S_ISREG(info.st_mode) or info.st_size != size:
+            return False
+        content = read_file_at(parent_fd, target_name, rel)
+    finally:
+        os.close(parent_fd)
+    return hashlib.sha256(content).hexdigest() == digest
 
 
 class State:
@@ -762,14 +780,14 @@ def compatible(metadata, architecture):
         fail("dependencies are declared but dependency resolution is not implemented")
 
 
-def check_target(root_fd, rel, owners, package):
+def check_target(root_fd, rel, owners, package, allow_missing=False):
     owner = owners.get(rel)
     if owner is not None and owner != package:
         fail(f"refusing to clobber file owned by {owner}: {rel}")
     try:
         parent_fd, target_name = open_parent_at(root_fd, rel, create=False)
     except FileNotFoundError:
-        if owner is not None and owner == package:
+        if owner is not None and owner == package and not allow_missing:
             fail(f"owned package target is missing: {rel}")
         return False
     try:
@@ -777,7 +795,7 @@ def check_target(root_fd, rel, owners, package):
     finally:
         os.close(parent_fd)
     if info is None:
-        if owner == package:
+        if owner == package and not allow_missing:
             fail(f"owned package target is missing: {rel}")
         return False
     if stat.S_ISLNK(info.st_mode) or not stat.S_ISREG(info.st_mode):
@@ -787,14 +805,17 @@ def check_target(root_fd, rel, owners, package):
     return True
 
 
-def transaction_record(state, new_state, backups):
-    return {
+def transaction_record(state, new_state, backups, repair=None):
+    journal = {
         "schema": 2,
         "new_state": new_state,
         "backups": backups,
         "placed": [],
         "state_backup": "state.json" if entry_stat(state.internal_fd, "state.json") is not None else None,
     }
+    if repair is not None:
+        journal["repair"] = repair
+    return journal
 
 
 def commit_state(state, txn_fd, backup_fd, journal, new_state):
@@ -850,6 +871,15 @@ def recovery_replace(source_name, target_name, source_fd, target_fd):
 
 
 def restore_transaction_state(state, backup_fd, journal):
+    if journal.get("repair") is not None:
+        info = entry_stat(state.internal_fd, "state.json")
+        if info is None:
+            fail("cannot recover transaction: package state is missing")
+        if stat.S_ISLNK(info.st_mode) or not stat.S_ISREG(info.st_mode):
+            fail("cannot recover unsafe package state")
+        if state.load() != journal["new_state"]:
+            fail("cannot recover transaction: package state changed")
+        return
     backup_name = journal["state_backup"]
     if backup_name is None:
         info = entry_stat(state.internal_fd, "state.json")
@@ -949,8 +979,25 @@ def recover_transactions(state):
                     fail("malformed package transaction backup")
                 safe_rel(backup["path"], "transaction target")
                 safe_rel(backup["name"], "transaction backup")
+            repair = journal.get("repair")
+            if repair is not None:
+                if not isinstance(repair, list) or not repair or any(not isinstance(rel, str) for rel in repair):
+                    fail("malformed package transaction repair list")
+                for rel in repair:
+                    safe_rel(rel, "transaction repair target")
+            repair_committed = journal.get("repair_committed", False)
+            if not isinstance(repair_committed, bool) or (repair is None and repair_committed):
+                fail("malformed package transaction repair commit flag")
             state_info = entry_stat(state.internal_fd, "state.json")
-            if state_info is not None and state.load() == journal["new_state"]:
+            if repair is not None:
+                committed = (
+                    state_info is not None
+                    and repair_committed
+                    and state.load() == journal["new_state"]
+                )
+            else:
+                committed = state_info is not None and state.load() == journal["new_state"]
+            if committed:
                 recovery_sync_directory(state.internal_fd)
                 remove_transaction_at(state.internal_fd, entry.name)
                 continue
@@ -1000,6 +1047,7 @@ def install_locked(state, name, requested, architecture):
     sync_directory(state.internal_fd)
     txn_fd = os.open(txn_name, DIRECTORY_FLAGS, dir_fd=state.internal_fd)
     transaction_cleanup = True
+    repaired_paths = None
     try:
         os.mkdir("stage", 0o700, dir_fd=txn_fd)
         os.mkdir("backup", 0o700, dir_fd=txn_fd)
@@ -1012,29 +1060,54 @@ def install_locked(state, name, requested, architecture):
             old_package = state_value["installed"].get(name)
             old_files = {entry["path"] for entry in old_package.get("files", [])} if old_package else set()
             new_files = {entry["path"] for entry in files}
+            same_identity = bool(
+                old_package
+                and old_package.get("version") == version
+                and old_package.get("architecture") == architecture
+                and old_package.get("sha256") == artifact["sha256"]
+                and old_files == new_files
+            )
             existing_targets = {}
             for rel in sorted(old_files | new_files):
-                existing_targets[rel] = check_target(state.root_fd, rel, owners, name)
+                existing_targets[rel] = check_target(
+                    state.root_fd, rel, owners, name, allow_missing=same_identity
+                )
                 if rel in old_files and owners.get(rel) != name:
                     fail(f"ownership database disagrees for {rel}")
-            if old_package and old_package.get("version") == version and old_package.get("architecture") == architecture and old_package.get("sha256") == artifact["sha256"] and old_files == new_files:
-                transaction_cleanup = True
-                print(f"{name} {version} is already installed")
-                return
+            if same_identity:
+                files_to_place = [
+                    file for file in files
+                    if not file_matches(state.root_fd, file["path"], file["sha256"], file["size"])
+                ]
+                if not files_to_place:
+                    print(f"{name} {version} is already installed; repaired 0 file(s)")
+                    return
+                repaired_paths = [file["path"] for file in files_to_place]
+            else:
+                files_to_place = files
             new_state = copy.deepcopy(state_value)
-            new_state["installed"][name] = {"version": version, "architecture": architecture, "sha256": artifact["sha256"], "files": files}
+            new_state["installed"][name] = {
+                "version": version,
+                "architecture": architecture,
+                "sha256": artifact["sha256"],
+                "files": [{"path": file["path"], "mode": file["mode"]} for file in files],
+            }
             new_state["owners"] = {rel: owner for rel, owner in owners.items() if owner != name and rel not in old_files}
             new_state["owners"].update({file["path"]: name for file in files})
+            backup_paths = (
+                sorted(old_files | new_files)
+                if repaired_paths is None
+                else [file["path"] for file in files_to_place]
+            )
             backup_entries = [
                 {"name": str(index_number), "path": rel}
                 for index_number, rel in enumerate(
-                    rel for rel in sorted(old_files | new_files) if existing_targets[rel]
+                    rel for rel in backup_paths if existing_targets[rel]
                 )
             ]
-            journal = transaction_record(state, new_state, backup_entries)
+            journal = transaction_record(state, new_state, backup_entries, repaired_paths)
             transaction_journal(txn_fd, journal)
             transaction_cleanup = False
-            backups = []
             try:
                 for entry in backup_entries:
                     rel = entry["path"]
@@ -1045,10 +1118,9 @@ def install_locked(state, name, requested, architecture):
                             os.replace(target_name, entry["name"], src_dir_fd=parent_fd, dst_dir_fd=backup_fd)
                             sync_directory(parent_fd)
                             sync_directory(backup_fd)
-                            backups.append(entry)
                     finally:
                         os.close(parent_fd)
-                for file in files:
+                for file in files_to_place:
                     rel = file["path"]
                     journal["placed"].append(rel)
                     transaction_journal(txn_fd, journal)
@@ -1061,7 +1133,11 @@ def install_locked(state, name, requested, architecture):
                         sync_directory(target_parent_fd)
                     finally:
                         close_fds((source_parent_fd, target_parent_fd))
-                commit_state(state, txn_fd, backup_fd, journal, new_state)
+                if repaired_paths is None:
+                    commit_state(state, txn_fd, backup_fd, journal, new_state)
+                else:
+                    journal["repair_committed"] = True
+                    transaction_journal(txn_fd, journal)
                 transaction_cleanup = True
             except Exception as exc:
                 rollback_or_retain(state, txn_fd, backup_fd, journal, exc)
@@ -1073,7 +1149,13 @@ def install_locked(state, name, requested, architecture):
         os.close(txn_fd)
         if transaction_cleanup:
             remove_transaction_at(state.internal_fd, txn_name)
-    print(f"installed {name} {version} ({architecture})")
+    if repaired_paths is None:
+        print(f"installed {name} {version} ({architecture})")
+    else:
+        print(
+            f"{name} {version} is already installed; "
+            f"repaired {len(repaired_paths)} file(s): {', '.join(repaired_paths)}"
+        )
 
 
 def install(root, name, requested, architecture):

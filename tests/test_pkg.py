@@ -147,6 +147,19 @@ class PackageManagerTest(unittest.TestCase):
         result = self.run_pkg("sync", "--repo", str(self.repo))
         self.assertEqual(result.returncode, 0, result.stderr)
 
+    def install_hello(self, files=None):
+        if files is None:
+            self.sync_package()
+        else:
+            archive = make_archive(self.repo, "hello", "1.0.0", files)
+            entry = package_entry(self.repo, "hello", "1.0.0", archive=archive)
+            write_index(self.repo, {"hello": {"versions": {"1.0.0": entry}}})
+            result = self.run_pkg("sync", "--repo", str(self.repo))
+            self.assertEqual(result.returncode, 0, result.stderr)
+        result = self.run_pkg("-i", "hello")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        return json.loads((self.root / ".pkg/state.json").read_text())
+
     def make_crash_transaction(self):
         self.sync_package()
         self.assertEqual(self.run_pkg("-i", "hello").returncode, 0)
@@ -559,6 +572,105 @@ class PackageManagerTest(unittest.TestCase):
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertIn("already installed", result.stdout)
         self.assertEqual((self.root / ".pkg/state.json").read_text(), json.dumps(state, sort_keys=True, indent=2) + "\n")
+
+    def test_reinstall_repairs_modified_file(self):
+        state = self.install_hello()
+        target = self.root / "bin/hello"
+        target.write_text("hello 9.9.9\n")
+        result = self.run_pkg("-i", "hello")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn("already installed", result.stdout)
+        self.assertIn("repaired 1 file(s): bin/hello", result.stdout)
+        self.assertEqual(target.read_text(), "hello 1.0.0\n")
+        self.assertEqual(json.loads((self.root / ".pkg/state.json").read_text()), state)
+
+    def test_reinstall_restores_deleted_file(self):
+        state = self.install_hello()
+        target = self.root / "bin/hello"
+        target.unlink()
+        result = self.run_pkg("-i", "hello")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn("repaired 1 file(s): bin/hello", result.stdout)
+        self.assertEqual(target.read_text(), "hello 1.0.0\n")
+        self.assertEqual(json.loads((self.root / ".pkg/state.json").read_text()), state)
+
+    def test_reinstall_unchanged_package_does_not_rewrite_files(self):
+        state = self.install_hello()
+        target = self.root / "bin/hello"
+        before = target.stat()
+        state_before = (self.root / ".pkg/state.json").read_text()
+        result = self.run_pkg("-i", "hello")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn("repaired 0 file(s)", result.stdout)
+        after = target.stat()
+        self.assertEqual(after.st_ino, before.st_ino)
+        self.assertEqual(after.st_mtime_ns, before.st_mtime_ns)
+        self.assertEqual((self.root / ".pkg/state.json").read_text(), state_before)
+        self.assertEqual(json.loads(state_before), state)
+
+    def test_reinstall_reports_only_hash_mismatched_files(self):
+        state = self.install_hello({"bin/hello": "hello 1.0.0\n", "share/hello.txt": "data\n"})
+        modified = self.root / "bin/hello"
+        untouched = self.root / "share/hello.txt"
+        untouched_inode = untouched.stat().st_ino
+        modified.write_text("hello 9.9.9\n")
+        result = self.run_pkg("-i", "hello")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn("repaired 1 file(s): bin/hello", result.stdout)
+        self.assertNotIn("share/hello.txt", result.stdout)
+        self.assertEqual(modified.read_text(), "hello 1.0.0\n")
+        self.assertEqual(untouched.stat().st_ino, untouched_inode)
+        self.assertEqual(json.loads((self.root / ".pkg/state.json").read_text()), state)
+
+    def test_recovery_rolls_back_uncommitted_repair(self):
+        state = self.install_hello()
+        target = self.root / "bin/hello"
+        target.write_text("hello 9.9.9\n")
+        transaction = self.root / ".pkg/.txn-crash-repair"
+        backup = transaction / "backup"
+        backup.mkdir(parents=True)
+        target.replace(backup / "0")
+        (transaction / "journal.json").write_text(json.dumps({
+            "schema": 2,
+            "new_state": state,
+            "backups": [{"name": "0", "path": "bin/hello"}],
+            "placed": [],
+            "state_backup": "state.json",
+            "repair": ["bin/hello"],
+        }))
+        result = self.run_pkg("status")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(target.read_text(), "hello 9.9.9\n")
+        self.assertEqual(json.loads((self.root / ".pkg/state.json").read_text()), state)
+        self.assertFalse(transaction.exists())
+        result = self.run_pkg("-i", "hello")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn("repaired 1 file(s): bin/hello", result.stdout)
+        self.assertEqual(target.read_text(), "hello 1.0.0\n")
+
+    def test_recovery_completes_committed_repair(self):
+        state = self.install_hello()
+        target = self.root / "bin/hello"
+        target.write_text("hello 9.9.9\n")
+        transaction = self.root / ".pkg/.txn-crash-repair"
+        backup = transaction / "backup"
+        backup.mkdir(parents=True)
+        target.replace(backup / "0")
+        target.write_text("hello 1.0.0\n")
+        (transaction / "journal.json").write_text(json.dumps({
+            "schema": 2,
+            "new_state": state,
+            "backups": [{"name": "0", "path": "bin/hello"}],
+            "placed": ["bin/hello"],
+            "state_backup": "state.json",
+            "repair": ["bin/hello"],
+            "repair_committed": True,
+        }))
+        result = self.run_pkg("status")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(target.read_text(), "hello 1.0.0\n")
+        self.assertEqual(json.loads((self.root / ".pkg/state.json").read_text()), state)
+        self.assertFalse(transaction.exists())
 
     def test_crash_after_file_placement_rolls_back_state_and_files(self):
         self.sync_package()
