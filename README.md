@@ -1,7 +1,16 @@
 <!-- SPDX-License-Identifier: MIT -->
 <!-- Copyright (c) 2026 Arlirad -->
 
-# Astia package manager prototype
+# Astia package manager
+
+The native implementation lives in `src/` (C11, `pkg/build.sh` for the Astia
+cross build) and implements **schema 2**: see [FORMAT.md](FORMAT.md).  It links
+`libcurl.so` directly and ships in the image as `/bin/pkg`.
+
+Everything below describes the original Python prototype, kept as a host-side
+oracle for the CLI grammar and the schema-1 behaviour.
+
+# Prototype
 
 `pkg` is a host-Linux prototype for the future Astia package manager. It is
 deliberately sandboxed: the default root is `build/tmp/pkg-root`, and a root of

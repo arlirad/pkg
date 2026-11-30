@@ -1,0 +1,171 @@
+#include "index.h"
+#include "json.h"
+#include "manifest.h"
+
+#include <assert.h>
+#include <stdio.h>
+#include <string.h>
+
+static void expect_json_error(const char* text) {
+    struct pkg_json document;
+    char            error[256] = {0};
+
+    assert(pkg_json_parse(text, strlen(text), &document, error, sizeof error) != 0);
+    assert(error[0] != '\0');
+}
+
+static void test_json() {
+    const char* text =
+        "{\"a\": [1, -2, true, false, null], \"b\": {\"c\": \"x\\u00e9\\n\"}}";
+
+    struct pkg_json document;
+    char            error[256] = {0};
+
+    assert(pkg_json_parse(text, strlen(text), &document, error, sizeof error) == 0);
+
+    const struct pkg_json_value* root = document.root;
+
+    assert(root != NULL && root->type == pkg_json_object);
+    assert(pkg_json_count(root) == 2);
+
+    const struct pkg_json_value* list = pkg_json_member(root, "a");
+
+    assert(list != NULL && pkg_json_count(list) == 5);
+    assert(pkg_json_at(list, 0)->integer == 1);
+    assert(pkg_json_at(list, 1)->integer == -2);
+    assert(pkg_json_at(list, 2)->type == pkg_json_boolean && pkg_json_at(list, 2)->boolean);
+    assert(pkg_json_at(list, 3)->type == pkg_json_boolean && !pkg_json_at(list, 3)->boolean);
+    assert(pkg_json_at(list, 4)->type == pkg_json_null);
+
+    const char* escaped = pkg_json_as_string(pkg_json_member(pkg_json_member(root, "b"), "c"));
+
+    assert(escaped != NULL && strcmp(escaped, "x\xc3\xa9\n") == 0);
+
+    pkg_json_free(&document);
+
+    expect_json_error("{\"a\": 1, \"a\": 2}");
+    expect_json_error("{\"a\": 1} trailing");
+    expect_json_error("[1,]");
+    expect_json_error("{\"a\": 01}");
+    expect_json_error("\"unterminated");
+    expect_json_error("{\"a\": 1.5}");
+}
+
+static void test_manifest() {
+    const char* text =
+        "{\"format_schema\": 2, \"name\": \"hello\", \"version\": \"1.0.0\","
+        " \"installed_size\": 4,"
+        " \"dependencies\": [{\"name\": \"libc\", \"constraint\": \">=1.0.0, <2.0.0\"}],"
+        " \"users\": [{\"name\": \"hellod\", \"system\": true}],"
+        " \"files\": ["
+        "  {\"path\": \"bin/hello\", \"type\": \"file\", \"mode\": 493, \"size\": 3,"
+        "   \"sha256\": \"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\"},"
+        "  {\"path\": \"etc/hello.conf\", \"type\": \"file\", \"mode\": 420, \"size\": 1,"
+        "   \"sha256\": \"bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb\","
+        "   \"config\": true}"
+        " ]}";
+
+    struct pkg_manifest manifest;
+    char               error[256] = {0};
+
+    assert(pkg_manifest_parse(text, strlen(text), &manifest, error, sizeof error) == 0);
+
+    assert(strcmp(manifest.name, "hello") == 0);
+    assert(strcmp(manifest.version, "1.0.0") == 0);
+    assert(manifest.file_count == 2);
+    assert(manifest.files[1].is_config == 1);
+    assert(manifest.dependency_count == 1);
+    assert(strcmp(manifest.dependencies[0].name, "libc") == 0);
+    assert(manifest.user_count == 1 && manifest.users[0].system);
+
+    pkg_manifest_free(&manifest);
+
+    const char* config_outside =
+        "{\"format_schema\": 2, \"name\": \"x\", \"version\": \"1.0.0\", \"files\": ["
+        " {\"path\": \"usr/x.conf\", \"type\": \"file\", \"mode\": 420, \"size\": 1,"
+        "  \"sha256\": \"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\","
+        "  \"config\": true}]}";
+
+    assert(pkg_manifest_parse(config_outside, strlen(config_outside), &manifest, error,
+                              sizeof error) != 0);
+
+    const char* duplicate =
+        "{\"format_schema\": 2, \"name\": \"x\", \"version\": \"1.0.0\", \"files\": ["
+        " {\"path\": \"a\", \"type\": \"file\", \"mode\": 420, \"size\": 1,"
+        "  \"sha256\": \"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\"},"
+        " {\"path\": \"a\", \"type\": \"file\", \"mode\": 420, \"size\": 1,"
+        "  \"sha256\": \"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\"}]}";
+
+    assert(pkg_manifest_parse(duplicate, strlen(duplicate), &manifest, error, sizeof error) != 0);
+}
+
+static void test_index() {
+    const char* text =
+        "{\"schema\": 2, \"arch\": \"x86_64\", \"repository\": {\"name\": \"astia\","
+        " \"channel\": \"stable\"}, \"packages\": {"
+        " \"hello\": {\"versions\": {"
+        "   \"1.0.0\": {\"compression\": \"gzip\","
+        "    \"sha256\": \"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\","
+        "    \"size\": 10, \"dependencies\": []},"
+        "   \"1.1.0\": {\"compression\": \"gzip\","
+        "    \"sha256\": \"bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb\","
+        "    \"size\": 11},"
+        "   \"2.0.0-rc.1\": {\"compression\": \"gzip\","
+        "    \"sha256\": \"cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc\","
+        "    \"size\": 12}}}}}";
+
+    struct pkg_index index;
+    char             error[256] = {0};
+
+    assert(pkg_index_parse(text, strlen(text), &index, error, sizeof error) == 0);
+
+    assert(strcmp(index.arch, "x86_64") == 0);
+    assert(index.package_count == 1);
+
+    const struct pkg_index_package* package = pkg_index_find(&index, "hello");
+
+    assert(package != NULL && package->version_count == 3);
+    assert(pkg_index_find(&index, "absent") == NULL);
+
+    struct pkg_constraint constraint;
+
+    // A prerelease sorts before its release, so 2.0.0-rc.1 satisfies <2.0.0.
+    assert(pkg_constraint_parse("<2.0.0", &constraint));
+    assert(strcmp(pkg_index_best(package, &constraint)->version, "2.0.0-rc.1") == 0);
+
+    assert(pkg_constraint_parse("<2.0.0-rc.1", &constraint));
+    assert(strcmp(pkg_index_best(package, &constraint)->version, "1.1.0") == 0);
+
+    assert(pkg_constraint_parse(">=1.0.0", &constraint));
+    assert(strcmp(pkg_index_best(package, &constraint)->version, "2.0.0-rc.1") == 0);
+
+    assert(pkg_constraint_parse(">=1.0.0, <2.0.0-rc.1", &constraint));
+    assert(strcmp(pkg_index_best(package, &constraint)->version, "1.1.0") == 0);
+
+    assert(pkg_index_best(package, NULL) != NULL);
+    assert(strcmp(pkg_index_best(package, NULL)->version, "2.0.0-rc.1") == 0);
+
+    pkg_index_free(&index);
+
+    const char* bad_compression =
+        "{\"schema\": 2, \"arch\": \"x86_64\", \"packages\": {\"x\": {\"versions\": {"
+        " \"1.0.0\": {\"compression\": \"zstd\","
+        " \"sha256\": \"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\","
+        " \"size\": 1}}}}}";
+
+    assert(pkg_index_parse(bad_compression, strlen(bad_compression), &index, error,
+                           sizeof error) != 0);
+
+    const char* bad_schema =
+        "{\"schema\": 1, \"arch\": \"x86_64\", \"packages\": {}}";
+
+    assert(pkg_index_parse(bad_schema, strlen(bad_schema), &index, error, sizeof error) != 0);
+}
+
+int main() {
+    test_json();
+    test_manifest();
+    test_index();
+
+    return 0;
+}

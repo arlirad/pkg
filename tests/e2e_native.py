@@ -1,0 +1,190 @@
+#!/usr/bin/env python3
+"""End-to-end checks for the native pkg against a local schema-2 repository.
+
+Host-only: the binary is pkg_host, the repository and roots are temporary.
+"""
+
+import gzip
+import hashlib
+import io
+import json
+import os
+import pathlib
+import shutil
+import stat
+import subprocess
+import sys
+import tarfile
+import tempfile
+
+BINARY = os.environ.get("PKG_BINARY", "")
+ARCH = "x86_64"
+
+
+def fail(message):
+    print(f"e2e: {message}", file=sys.stderr)
+    sys.exit(1)
+
+
+def check(condition, message):
+    if not condition:
+        fail(message)
+
+
+def run(root, *arguments):
+    result = subprocess.run(
+        [BINARY, "--root", str(root), *arguments],
+        text=True, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+    )
+    return result
+
+
+def build_package(repo, name, version, files, dependencies=(), config=()):
+    manifest = {
+        "format_schema": 2,
+        "name": name,
+        "version": version,
+        "dependencies": [{"name": dep, "constraint": c} for dep, c in dependencies],
+        "files": [],
+        "installed_size": 0,
+    }
+
+    entries = []
+    for path, data in files:
+        info = tarfile.TarInfo(path)
+        info.mode = 0o644
+        info.mtime = 0
+        info.uid = info.gid = 0
+        info.size = len(data)
+        entries.append((info, data))
+        manifest["files"].append({
+            "path": path, "type": "file", "mode": 0o644, "size": len(data),
+            "sha256": hashlib.sha256(data).hexdigest(), "config": path in config,
+        })
+        manifest["installed_size"] += len(data)
+
+    document = json.dumps(manifest, sort_keys=True, separators=(",", ":")).encode() + b"\n"
+
+    archive = os.path.join(repo, ARCH, f"{name}.{version}.tar.gz")
+    with open(archive, "wb") as raw:
+        with gzip.GzipFile(fileobj=raw, mode="wb", mtime=0, filename="") as compressed:
+            with tarfile.open(fileobj=compressed, mode="w", format=tarfile.USTAR_FORMAT) as tar:
+                info = tarfile.TarInfo("package.json")
+                info.size = len(document)
+                info.mode = 0o644
+                info.mtime = 0
+                info.uid = info.gid = 0
+                tar.addfile(info, io.BytesIO(document))
+
+                for info, data in entries:
+                    tar.addfile(info, io.BytesIO(data))
+
+    with open(archive, "rb") as handle:
+        payload = handle.read()
+
+    return {
+        "compression": "gzip",
+        "sha256": hashlib.sha256(payload).hexdigest(),
+        "size": len(payload),
+        "dependencies": manifest["dependencies"],
+    }
+
+
+def write_index(repo, packages):
+    index = {
+        "schema": 2,
+        "arch": ARCH,
+        "generated_at": "2026-01-01T00:00:00Z",
+        "repository": {"name": "test", "channel": "stable"},
+        "packages": {},
+    }
+
+    for name, version, entry in packages:
+        index["packages"].setdefault(name, {"versions": {}})["versions"][version] = entry
+
+    path = os.path.join(repo, ARCH, "index.json")
+    with open(path, "w", encoding="utf-8") as handle:
+        json.dump(index, handle, sort_keys=True, indent=2)
+        handle.write("\n")
+
+
+def main():
+    if not BINARY or not os.path.exists(BINARY):
+        fail("PKG_BINARY is not set to a built binary")
+
+    work = tempfile.mkdtemp(prefix="pkg-e2e-")
+    repo = os.path.join(work, "repo")
+    root = os.path.join(work, "root")
+    os.makedirs(os.path.join(repo, ARCH))
+    os.makedirs(root)
+
+    config = os.path.join(work, "pkg.yaml")
+    with open(config, "w", encoding="utf-8") as handle:
+        handle.write("repos:\n  - name: local\n    url: %s\n" % repo)
+
+    packages = []
+    packages.append(("libgreet", "1.0.0",
+                     build_package(repo, "libgreet", "1.0.0",
+                                   [("usr/lib/greet.txt", b"greetings\n")])))
+    packages.append(("hello", "1.0.0",
+                     build_package(repo, "hello", "1.0.0",
+                                   [("bin/hello", b"#!/bin/sh\necho hello\n"),
+                                    ("etc/hello.conf", b"mode=fast\n")],
+                                   dependencies=[("libgreet", ">=1.0.0")],
+                                   config=("etc/hello.conf",))))
+    write_index(repo, packages)
+
+    # no cached index yet
+    result = run(root, "--config", config, "-i", "hello")
+    check(result.returncode != 0, "install without sync must fail")
+
+    result = run(root, "--config", config, "--arch", ARCH, "-s", "--repo", "local")
+    check(result.returncode == 0, f"sync failed: {result.stderr}")
+
+    result = run(root, "-i", "hello")
+    check(result.returncode == 0, f"install failed: {result.stderr}")
+    check(os.path.exists(os.path.join(root, "bin/hello")), "bin/hello missing")
+    check(os.path.exists(os.path.join(root, "usr/lib/greet.txt")), "dependency missing")
+    check(os.path.exists(os.path.join(root, "etc/hello.conf")), "config missing")
+
+    result = run(root, "list")
+    listing = result.stdout
+    check("hello 1.0.0" in listing, f"list lacks hello: {listing}")
+    check("libgreet 1.0.0 (dependency)" in listing, f"list lacks dependency: {listing}")
+
+    result = run(root, "status")
+    check("packages: 2" in result.stdout, f"status wrong: {result.stdout}")
+
+    # A user edit must survive reinstall and upgrade.
+    with open(os.path.join(root, "etc/hello.conf"), "w", encoding="utf-8") as handle:
+        handle.write("mode=slow\n")
+
+    result = run(root, "-i", "hello")
+    check(result.returncode == 0, f"reinstall failed: {result.stderr}")
+    with open(os.path.join(root, "etc/hello.conf"), encoding="utf-8") as handle:
+        check(handle.read() == "mode=slow\n", "config was overwritten by reinstall")
+
+    # Removing the explicit package keeps the config and autoremoves the dep.
+    result = run(root, "-r", "hello")
+    check(result.returncode == 0, f"remove failed: {result.stderr}")
+    check(os.path.exists(os.path.join(root, "etc/hello.conf")), "config removed without purge")
+    check(not os.path.exists(os.path.join(root, "bin/hello")), "bin/hello not removed")
+    check(not os.path.exists(os.path.join(root, "usr/lib/greet.txt")),
+          "dependency not autoremoved")
+
+    result = run(root, "list")
+    check(result.stdout.strip() == "", f"list not empty after remove: {result.stdout}")
+
+    # --purge removes configuration files too.
+    result = run(root, "-i", "hello")
+    check(result.returncode == 0, f"install failed: {result.stderr}")
+    result = run(root, "-r", "--purge", "hello")
+    check(result.returncode == 0, f"purge failed: {result.stderr}")
+    check(not os.path.exists(os.path.join(root, "etc/hello.conf")), "purge kept the config")
+
+    print("e2e: ok")
+    shutil.rmtree(work)
+
+
+if __name__ == "__main__":
+    main()

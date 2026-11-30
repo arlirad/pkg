@@ -3,14 +3,67 @@
 
 if(ASTIA_BUILD_TESTS)
     find_package(Python3 COMPONENTS Interpreter REQUIRED)
+    find_package(CURL REQUIRED)
     enable_language(C)
-    add_library(pkg_getopt OBJECT ${CMAKE_CURRENT_SOURCE_DIR}/../libc/src/stdlib/getopt.c)
-    target_include_directories(pkg_getopt PRIVATE
-            ${CMAKE_CURRENT_SOURCE_DIR}/../libc/include
-            ${CMAKE_CURRENT_SOURCE_DIR}/../kernel/include)
-    astia_apply_host_sanitizers(pkg_getopt)
-    add_executable(pkg_cli_parser cli_parser.c $<TARGET_OBJECTS:pkg_getopt>)
+
+    # The prototype's Python driver consumes this helper through
+    # PKG_GETOPT_HELPER; it shares pkg_parse_cli() with the native binary.
+    set(PKG_CORE_SOURCES src/error.c src/version.c src/constraint.c src/sha256.c
+            src/inflate.c src/tar.c src/path.c src/json.c src/manifest.c
+            src/index.c src/state.c src/config.c)
+
+    set(PKG_BINARY_SOURCES src/main.c src/cli.c src/http.c src/store.c src/ops.c)
+
+    add_executable(pkg_core_test tests/core_test.c ${PKG_CORE_SOURCES})
+    target_include_directories(pkg_core_test PRIVATE src)
+    astia_apply_host_sanitizers(pkg_core_test)
+    add_test(NAME pkg_core_test COMMAND pkg_core_test)
+    astia_add_test_label(pkg_core_test "pkg;host;deterministic")
+
+    add_executable(pkg_sha256_test tests/sha256_test.c ${PKG_CORE_SOURCES})
+    target_include_directories(pkg_sha256_test PRIVATE src)
+    astia_apply_host_sanitizers(pkg_sha256_test)
+    add_test(NAME pkg_sha256_test COMMAND pkg_sha256_test)
+    astia_add_test_label(pkg_sha256_test "pkg;host;deterministic")
+
+    add_executable(pkg_inflate_test tests/inflate_test.c ${PKG_CORE_SOURCES})
+    target_include_directories(pkg_inflate_test PRIVATE src)
+    astia_apply_host_sanitizers(pkg_inflate_test)
+    add_test(NAME pkg_inflate_test COMMAND pkg_inflate_test)
+    astia_add_test_label(pkg_inflate_test "pkg;host;deterministic")
+
+    add_executable(pkg_tar_test tests/tar_test.c ${PKG_CORE_SOURCES})
+    target_include_directories(pkg_tar_test PRIVATE src)
+    astia_apply_host_sanitizers(pkg_tar_test)
+    add_test(NAME pkg_tar_test COMMAND pkg_tar_test)
+    astia_add_test_label(pkg_tar_test "pkg;host;deterministic")
+
+    add_executable(pkg_data_test tests/data_test.c ${PKG_CORE_SOURCES})
+    target_include_directories(pkg_data_test PRIVATE src)
+    astia_apply_host_sanitizers(pkg_data_test)
+    add_test(NAME pkg_data_test COMMAND pkg_data_test)
+    astia_add_test_label(pkg_data_test "pkg;host;deterministic")
+
+    add_executable(pkg_cli_parser src/cli.c src/cli_helper_main.c ${PKG_CORE_SOURCES})
+    target_include_directories(pkg_cli_parser PRIVATE src)
     astia_apply_host_sanitizers(pkg_cli_parser)
+
+    # The native implementation, built for the host so the existing suite can
+    # exercise it before it ships inside the image.
+    add_executable(pkg_host ${PKG_BINARY_SOURCES} ${PKG_CORE_SOURCES})
+    target_include_directories(pkg_host PRIVATE src)
+    target_link_libraries(pkg_host PRIVATE CURL::libcurl)
+    astia_apply_host_sanitizers(pkg_host)
+
+    add_test(NAME pkg_native_e2e
+            COMMAND ${CMAKE_COMMAND} -E env
+                    PKG_BINARY=$<TARGET_FILE:pkg_host>
+                    ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/tests/e2e_native.py)
+    set_tests_properties(pkg_native_e2e PROPERTIES
+            LABELS "pkg;host;deterministic"
+            TIMEOUT 120)
+    astia_add_test_label(pkg_native_e2e "sanitizer-host")
+
     add_test(NAME pkg_host_tests
             COMMAND ${CMAKE_COMMAND} -E env
                     PKG_GETOPT_HELPER=$<TARGET_FILE:pkg_cli_parser>

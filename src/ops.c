@@ -1,0 +1,1297 @@
+#include "ops.h"
+
+#include "constraint.h"
+#include "inflate.h"
+#include "manifest.h"
+#include "pkg.h"
+#include "sha256.h"
+#include "tar.h"
+
+#include <dirent.h>
+#include <errno.h>
+#include <stdarg.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include <sys/stat.h>
+#include <unistd.h>
+
+#define manifest_limit (1u << 20)
+
+static int fail(char* error, size_t size, const char* format, ...)
+    __attribute__((format(printf, 3, 4)));
+
+static int fail(char* error, size_t size, const char* format, ...) {
+    if (error != NULL && size != 0) {
+        va_list arguments;
+
+        va_start(arguments, format);
+        vsnprintf(error, size, format, arguments);
+        va_end(arguments);
+    }
+
+    return -1;
+}
+
+static int copy_text(char* destination, size_t capacity, const char* source) {
+    const size_t length = strlen(source);
+
+    if (length >= capacity)
+        return -1;
+
+    memcpy(destination, source, length + 1);
+
+    return 0;
+}
+
+static void remove_tree(const char* path) {
+    DIR* directory = opendir(path);
+
+    if (directory == NULL) {
+        remove(path);
+
+        return;
+    }
+
+    struct dirent* entry;
+
+    while ((entry = readdir(directory)) != NULL) {
+        if (strcmp(entry->d_name, ".") == 0 || strcmp(entry->d_name, "..") == 0)
+            continue;
+
+        char child[PKG_STORE_PATH_MAX];
+
+        snprintf(child, sizeof child, "%s/%s", path, entry->d_name);
+
+        struct stat info;
+
+        if (lstat(child, &info) == 0 && S_ISDIR(info.st_mode))
+            remove_tree(child);
+        else
+            remove(child);
+    }
+
+    closedir(directory);
+    rmdir(path);
+}
+
+static int file_exists(const char* path) {
+    struct stat info;
+
+    return lstat(path, &info) == 0;
+}
+
+static int hash_file(const char* path, char hex[PKG_SHA256_HEX_SIZE], char* error,
+                     size_t error_size) {
+    FILE* file = fopen(path, "rb");
+
+    if (file == NULL)
+        return fail(error, error_size, "cannot read %s", path);
+
+    struct pkg_sha256 context;
+    unsigned char     buffer[16384];
+    size_t            got;
+
+    pkg_sha256_init(&context);
+
+    while ((got = fread(buffer, 1, sizeof buffer, file)) != 0)
+        pkg_sha256_update(&context, buffer, got);
+
+    const int failed = ferror(file) != 0;
+
+    fclose(file);
+
+    if (failed)
+        return fail(error, error_size, "cannot read %s", path);
+
+    unsigned char digest[PKG_SHA256_DIGEST_SIZE];
+
+    pkg_sha256_final(&context, digest);
+    pkg_sha256_hex(digest, hex);
+
+    return 0;
+}
+
+static int read_text(const char* path, char** text, size_t* length, size_t limit, char* error,
+                     size_t error_size) {
+    FILE* file = fopen(path, "rb");
+
+    if (file == NULL)
+        return fail(error, error_size, "cannot open %s", path);
+
+    if (fseek(file, 0, SEEK_END) != 0) {
+        fclose(file);
+
+        return fail(error, error_size, "cannot read %s", path);
+    }
+
+    const long size = ftell(file);
+
+    if (size < 0 || (size_t) size > limit) {
+        fclose(file);
+
+        return fail(error, error_size, "%s is too large", path);
+    }
+
+    rewind(file);
+
+    char* buffer = malloc((size_t) size + 1);
+
+    if (buffer == NULL) {
+        fclose(file);
+
+        return fail(error, error_size, "out of memory");
+    }
+
+    if (size != 0 && fread(buffer, 1, (size_t) size, file) != (size_t) size) {
+        free(buffer);
+        fclose(file);
+
+        return fail(error, error_size, "cannot read %s", path);
+    }
+
+    buffer[size] = '\0';
+    fclose(file);
+
+    *text   = buffer;
+    *length = (size_t) size;
+
+    return 0;
+}
+
+static int write_text(const char* path, const char* text, size_t length, char* error,
+                      size_t error_size) {
+    char temporary[PKG_STORE_PATH_MAX];
+
+    snprintf(temporary, sizeof temporary, "%s.tmp", path);
+
+    FILE* file = fopen(temporary, "wb");
+
+    if (file == NULL)
+        return fail(error, error_size, "cannot write %s", path);
+
+    const int ok = fwrite(text, 1, length, file) == length && fflush(file) == 0 &&
+                   fsync(fileno(file)) == 0;
+
+    if (fclose(file) != 0 || !ok) {
+        remove(temporary);
+
+        return fail(error, error_size, "cannot write %s", path);
+    }
+
+    if (rename(temporary, path) != 0) {
+        remove(temporary);
+
+        return fail(error, error_size, "cannot replace %s", path);
+    }
+
+    return 0;
+}
+
+static void state_path(const struct pkg_context* context, char* out, size_t capacity) {
+    pkg_store_path(&context->store, ".pkg/state.json", out, capacity);
+}
+
+static void index_cache_path(const struct pkg_context* context, char* out, size_t capacity) {
+    pkg_store_path(&context->store, ".pkg/index.json", out, capacity);
+}
+
+static void index_repo_path(const struct pkg_context* context, char* out, size_t capacity) {
+    pkg_store_path(&context->store, ".pkg/index.repo", out, capacity);
+}
+
+static int load_index(struct pkg_context* context, char* error, size_t error_size) {
+    if (context->have_index)
+        return 0;
+
+    char path[PKG_STORE_PATH_MAX];
+
+    index_cache_path(context, path, sizeof path);
+
+    if (!file_exists(path))
+        return fail(error, error_size, "no cached index: run pkg -s first");
+
+    char*  text   = NULL;
+    size_t length = 0;
+
+    if (read_text(path, &text, &length, 16u << 20, error, error_size) != 0)
+        return -1;
+
+    const int status = pkg_index_parse(text, length, &context->index, error, error_size);
+
+    free(text);
+
+    if (status != 0)
+        return -1;
+
+    char repo_path[PKG_STORE_PATH_MAX];
+
+    index_repo_path(context, repo_path, sizeof repo_path);
+
+    if (read_text(repo_path, &text, &length, PKG_REPO_MAX, error, error_size) == 0) {
+        while (length > 0 && (text[length - 1] == '\n' || text[length - 1] == '\r'))
+            --length;
+
+        text[length] = '\0';
+
+        copy_text(context->index_url, sizeof context->index_url, text);
+        free(text);
+    }
+
+    context->have_index = 1;
+
+    return 0;
+}
+
+int pkg_context_open(struct pkg_context* context, const char* root, const char* config_path,
+                     char* error, size_t error_size) {
+    memset(context, 0, sizeof *context);
+
+    if (pkg_store_open(&context->store, root, error, error_size) != 0)
+        return -1;
+
+    if (config_path != NULL && pkg_config_load(config_path, &context->config, error,
+                                               error_size) != 0)
+        return -1;
+
+    char path[PKG_STORE_PATH_MAX];
+
+    state_path(context, path, sizeof path);
+
+    if (pkg_state_load(path, &context->state, error, error_size) != 0)
+        return -1;
+
+    return 0;
+}
+
+void pkg_context_close(struct pkg_context* context) {
+    pkg_state_free(&context->state);
+    pkg_index_free(&context->index);
+}
+
+int pkg_op_sync(struct pkg_context* context, const char* repo, const char* arch, char* error,
+                size_t error_size) {
+    const char* selected = pkg_config_repo(&context->config, repo);
+
+    if (selected == NULL || selected[0] == '\0')
+        return fail(error, error_size, "no repository: pass --repo or configure /etc/pkg.yaml");
+
+    if (arch == NULL || arch[0] == '\0')
+        return fail(error, error_size, "no target architecture");
+
+    char url[PKG_STORE_PATH_MAX];
+
+    pkg_store_index_url(selected, arch, url, sizeof url);
+
+    char temporary[PKG_STORE_PATH_MAX];
+
+    pkg_store_path(&context->store, ".pkg/tmp/index.json.new", temporary, sizeof temporary);
+
+    if (pkg_store_fetch(url, temporary, error, error_size) != 0)
+        return -1;
+
+    char*  text   = NULL;
+    size_t length = 0;
+
+    if (read_text(temporary, &text, &length, 16u << 20, error, error_size) != 0) {
+        remove(temporary);
+
+        return -1;
+    }
+
+    struct pkg_index parsed;
+
+    if (pkg_index_parse(text, length, &parsed, error, error_size) != 0) {
+        free(text);
+        remove(temporary);
+
+        return -1;
+    }
+
+    free(text);
+
+    if (strcmp(parsed.arch, arch) != 0) {
+        pkg_index_free(&parsed);
+        remove(temporary);
+
+        return fail(error, error_size, "index is for %s, not %s", parsed.arch, arch);
+    }
+
+    char cache[PKG_STORE_PATH_MAX];
+    index_cache_path(context, cache, sizeof cache);
+
+    if (rename(temporary, cache) != 0) {
+        pkg_index_free(&parsed);
+        remove(temporary);
+
+        return fail(error, error_size, "cannot install the cached index");
+    }
+
+    char repo_path[PKG_STORE_PATH_MAX];
+    index_repo_path(context, repo_path, sizeof repo_path);
+
+    char record[PKG_REPO_MAX + 2];
+
+    const int written = snprintf(record, sizeof record, "%s\n", url);
+
+    if (written < 0 || (size_t) written >= sizeof record ||
+        write_text(repo_path, record, strlen(record), error, error_size) != 0) {
+        pkg_index_free(&parsed);
+
+        return -1;
+    }
+
+    pkg_index_free(&context->index);
+
+    context->index      = parsed;
+    context->have_index = 1;
+
+    copy_text(context->index_url, sizeof context->index_url, url);
+
+    if (context->state.arch[0] == '\0') {
+        copy_text(context->state.arch, sizeof context->state.arch, arch);
+        copy_text(context->state.repo, sizeof context->state.repo, url);
+    }
+    else if (strcmp(context->state.arch, arch) != 0) {
+        return fail(error, error_size, "root is for %s, not %s", context->state.arch, arch);
+    }
+
+    printf("synced %s (%zu package(s))\n", url, parsed.package_count);
+
+    return 0;
+}
+
+/* ---- install --------------------------------------------------------- */
+
+struct plan_entry {
+    const struct pkg_index_package* package;
+    const struct pkg_index_version* version;
+    int                             explicit;
+};
+
+struct plan {
+    struct plan_entry entries[64];
+    size_t            count;
+};
+
+static struct plan_entry* plan_find(struct plan* plan, const char* name) {
+    for (size_t index = 0; index < plan->count; ++index) {
+        if (strcmp(plan->entries[index].package->name, name) == 0)
+            return &plan->entries[index];
+    }
+
+    return NULL;
+}
+
+static int plan_add(struct pkg_context* context, struct plan* plan, const char* name,
+                    const struct pkg_constraint* constraint, int explicit, int depth,
+                    char* error, size_t error_size) {
+    if (depth > 32)
+        return fail(error, error_size, "dependency graph is too deep");
+
+    struct plan_entry* existing = plan_find(plan, name);
+
+    if (existing != NULL) {
+        if (explicit)
+            existing->explicit = 1;
+
+        if (constraint != NULL) {
+            struct pkg_version version;
+
+            pkg_version_parse(existing->version->version, &version);
+
+            if (!pkg_constraint_satisfied(constraint, &version))
+                return fail(error, error_size, "conflicting constraints on %s", name);
+        }
+
+        return 0;
+    }
+
+    const struct pkg_index_package* package = pkg_index_find(&context->index, name);
+
+    if (package == NULL)
+        return fail(error, error_size, "package %s is not in the index", name);
+
+    const struct pkg_index_version* version = pkg_index_best(package, constraint);
+
+    if (version == NULL)
+        return fail(error, error_size, "no version of %s satisfies the constraint", name);
+
+    if (plan->count == sizeof plan->entries / sizeof plan->entries[0])
+        return fail(error, error_size, "too many packages to install");
+
+    plan->entries[plan->count++] = (struct plan_entry){package, version, explicit};
+
+    for (size_t index = 0; index < version->dependency_count; ++index) {
+        const struct pkg_dependency* dependency = &version->dependencies[index];
+
+        struct pkg_constraint parsed;
+
+        if (dependency->constraint[0] != '\0' &&
+            !pkg_constraint_parse(dependency->constraint, &parsed))
+            return fail(error, error_size, "invalid constraint for %s", dependency->name);
+
+        const struct pkg_constraint* pointer =
+            dependency->constraint[0] != '\0' ? &parsed : NULL;
+
+        if (plan_add(context, plan, dependency->name, pointer, 0, depth + 1, error,
+                     error_size) != 0)
+            return -1;
+    }
+
+    return 0;
+}
+
+struct transaction {
+    struct pkg_context* context;
+    char                staging[PKG_STORE_PATH_MAX];
+    char                archive[PKG_STORE_PATH_MAX];
+    char                plain[PKG_STORE_PATH_MAX];
+    char (*moved)[PKG_PATH_MAX];
+    size_t              moved_count;
+    char (*backed)[PKG_PATH_MAX];
+    size_t              backed_count;
+    char (*digests)[PKG_SHA256_HEX_SIZE];
+    unsigned (*modes);
+    int    (*configs);
+    size_t file_count;
+};
+
+static int apply_manifest(struct transaction* transaction, const struct pkg_manifest* manifest,
+                          struct pkg_tar* tar, char* error, size_t error_size) {
+    for (size_t index = 0; index < manifest->file_count; ++index) {
+        const struct pkg_manifest_file* file = &manifest->files[index];
+
+        struct pkg_tar_entry entry;
+
+        const int status = pkg_tar_next(tar, &entry, error, error_size);
+
+        if (status != 1)
+            return fail(error, error_size, "archive is missing %s", file->path);
+
+        if (strcmp(entry.path, file->path) != 0 || entry.type != (file->is_dir ? pkg_tar_dir : pkg_tar_file) ||
+            entry.size != file->size)
+            return fail(error, error_size, "archive entry %s does not match the manifest",
+                        entry.path);
+
+        char target[PKG_STORE_PATH_MAX];
+
+        pkg_store_join(transaction->staging, file->path, target, sizeof target);
+
+        if (file->is_dir) {
+            if (pkg_store_mkdirs(target, error, error_size) != 0)
+                return -1;
+
+            continue;
+        }
+
+        char parent[PKG_STORE_PATH_MAX];
+
+        snprintf(parent, sizeof parent, "%s", target);
+
+        char* slash = strrchr(parent, '/');
+
+        if (slash != NULL) {
+            *slash = '\0';
+
+            if (pkg_store_mkdirs(parent, error, error_size) != 0)
+                return -1;
+        }
+
+        FILE* output = fopen(target, "wb");
+
+        if (output == NULL)
+            return fail(error, error_size, "cannot create %s", file->path);
+
+        struct pkg_sha256 digest;
+        unsigned char     buffer[16384];
+
+        pkg_sha256_init(&digest);
+
+        unsigned long long remaining = file->size;
+
+        while (remaining != 0) {
+            size_t wanted = remaining < sizeof buffer ? (size_t) remaining : sizeof buffer;
+            size_t got    = pkg_tar_read(tar, buffer, wanted);
+
+            if (got == 0) {
+                fclose(output);
+
+                return fail(error, error_size, "truncated archive member %s", file->path);
+            }
+
+            pkg_sha256_update(&digest, buffer, got);
+
+            if (fwrite(buffer, 1, got, output) != got) {
+                fclose(output);
+
+                return fail(error, error_size, "cannot write %s", file->path);
+            }
+
+            remaining -= got;
+        }
+
+        if (fclose(output) != 0)
+            return fail(error, error_size, "cannot write %s", file->path);
+
+        unsigned char raw[PKG_SHA256_DIGEST_SIZE];
+        char          text[PKG_SHA256_HEX_SIZE];
+
+        pkg_sha256_final(&digest, raw);
+        pkg_sha256_hex(raw, text);
+
+        if (strcmp(text, file->sha256) != 0)
+            return fail(error, error_size, "digest mismatch for %s", file->path);
+    }
+
+    struct pkg_tar_entry extra;
+
+    if (pkg_tar_next(tar, &extra, error, error_size) != 0)
+        return fail(error, error_size, "archive has entries beyond the manifest");
+
+    return 0;
+}
+
+static void rollback(struct transaction* transaction) {
+    for (size_t index = 0; index < transaction->moved_count; ++index) {
+        char target[PKG_STORE_PATH_MAX];
+
+        pkg_store_path(&transaction->context->store, transaction->moved[index], target,
+                       sizeof target);
+
+        remove(target);
+    }
+
+    for (size_t index = 0; index < transaction->backed_count; ++index) {
+        char source[PKG_STORE_PATH_MAX];
+        char target[PKG_STORE_PATH_MAX];
+
+        pkg_store_join(transaction->staging, transaction->backed[index], source, sizeof source);
+        pkg_store_path(&transaction->context->store, transaction->backed[index], target,
+                       sizeof target);
+
+        rename(source, target);
+    }
+}
+
+static int commit(struct transaction* transaction, const struct pkg_manifest* manifest,
+                  const char* explicit_name, char* error, size_t error_size) {
+    struct pkg_state* state = &transaction->context->state;
+
+    for (size_t index = 0; index < manifest->file_count; ++index) {
+        const struct pkg_manifest_file* file = &manifest->files[index];
+
+        char target[PKG_STORE_PATH_MAX];
+
+        pkg_store_path(&transaction->context->store, file->path, target, sizeof target);
+
+        const struct pkg_state_file* owner = pkg_state_find_file(state, file->path);
+
+        if (owner != NULL && strcmp(owner->package, manifest->name) != 0)
+            return fail(error, error_size, "%s is owned by %s", file->path, owner->package);
+
+        if (file->is_dir) {
+            if (pkg_store_mkdirs(target, error, error_size) != 0)
+                return -1;
+
+            continue;
+        }
+
+        char parent[PKG_STORE_PATH_MAX];
+
+        snprintf(parent, sizeof parent, "%s", target);
+
+        char* slash = strrchr(parent, '/');
+
+        if (slash != NULL) {
+            *slash = '\0';
+
+            if (pkg_store_mkdirs(parent, error, error_size) != 0)
+                return -1;
+        }
+
+        const int exists = file_exists(target);
+
+        // A configuration file left behind by an earlier remove (or written by
+        // the user before the package was installed) is adopted, never
+        // clobbered; everything else must be unmanaged to be replaced.
+        if (exists && owner == NULL && !file->is_config)
+            return fail(error, error_size, "%s exists and is not managed by pkg", file->path);
+
+        char staged[PKG_STORE_PATH_MAX];
+
+        pkg_store_join(transaction->staging, file->path, staged, sizeof staged);
+
+        if (exists && file->is_config) {
+            char current[PKG_SHA256_HEX_SIZE];
+
+            if (hash_file(target, current, error, error_size) != 0)
+                return -1;
+
+            const char* reference = owner != NULL ? owner->sha256 : NULL;
+
+            const int untouched = reference != NULL && strcmp(current, reference) == 0;
+            const int already   = strcmp(current, file->sha256) == 0;
+
+            if (!untouched) {
+                if (!already) {
+                    char keep[PKG_STORE_PATH_MAX];
+
+                    snprintf(keep, sizeof keep, "%s.pkg-new", target);
+
+                    remove(keep);
+
+                    if (rename(staged, keep) != 0)
+                        return fail(error, error_size,
+                                    "cannot keep the new default for %s", file->path);
+                }
+
+                continue;
+            }
+        }
+
+        if (exists) {
+            char backup[PKG_STORE_PATH_MAX];
+
+            pkg_store_join(transaction->staging, file->path, backup, sizeof backup);
+
+            char backup_dir[PKG_STORE_PATH_MAX];
+
+            snprintf(backup_dir, sizeof backup_dir, "%s", backup);
+
+            char* cut = strrchr(backup_dir, '/');
+
+            if (cut != NULL) {
+                *cut = '\0';
+
+                if (pkg_store_mkdirs(backup_dir, error, error_size) != 0)
+                    return -1;
+            }
+
+            if (rename(target, backup) != 0)
+                return fail(error, error_size, "cannot back up %s", file->path);
+
+            char (*grown)[PKG_PATH_MAX] = realloc(
+                transaction->backed, (transaction->backed_count + 1) * sizeof *grown);
+
+            if (grown == NULL)
+                return fail(error, error_size, "out of memory");
+
+            transaction->backed = grown;
+            snprintf(transaction->backed[transaction->backed_count++], PKG_PATH_MAX, "%s",
+                     file->path);
+        }
+
+        if (rename(staged, target) != 0)
+            return fail(error, error_size, "cannot install %s", file->path);
+
+        char (*grown)[PKG_PATH_MAX] = realloc(
+            transaction->moved, (transaction->moved_count + 1) * sizeof *grown);
+
+        if (grown == NULL)
+            return fail(error, error_size, "out of memory");
+
+        transaction->moved = grown;
+        snprintf(transaction->moved[transaction->moved_count++], PKG_PATH_MAX, "%s",
+                 file->path);
+
+        chmod(target, file->mode);
+    }
+
+    // Replace the package's file records with the new ones.
+    size_t kept = 0;
+
+    for (size_t index = 0; index < state->file_count; ++index) {
+        if (strcmp(state->files[index].package, manifest->name) == 0)
+            continue;
+
+        state->files[kept++] = state->files[index];
+    }
+
+    state->file_count = kept;
+
+    for (size_t index = 0; index < manifest->file_count; ++index) {
+        const struct pkg_manifest_file* file = &manifest->files[index];
+
+        if (file->is_dir)
+            continue;
+
+        struct pkg_state_file* grown =
+            realloc(state->files, (state->file_count + 1) * sizeof *grown);
+
+        if (grown == NULL)
+            return fail(error, error_size, "out of memory");
+
+        state->files = grown;
+
+        struct pkg_state_file* record = &state->files[state->file_count++];
+
+        memset(record, 0, sizeof *record);
+        snprintf(record->path, sizeof record->path, "%s", file->path);
+        snprintf(record->package, sizeof record->package, "%s", manifest->name);
+        snprintf(record->sha256, sizeof record->sha256, "%s", file->sha256);
+        record->mode   = file->mode;
+        record->config = file->is_config;
+    }
+
+    struct pkg_state_package* package = pkg_state_find(state, manifest->name);
+
+    if (package == NULL) {
+        struct pkg_state_package* grown =
+            realloc(state->packages, (state->package_count + 1) * sizeof *grown);
+
+        if (grown == NULL)
+            return fail(error, error_size, "out of memory");
+
+        state->packages = grown;
+        package         = &state->packages[state->package_count++];
+
+        memset(package, 0, sizeof *package);
+        snprintf(package->name, sizeof package->name, "%s", manifest->name);
+        package->explicit = explicit_name != NULL || package->explicit;
+    }
+
+    snprintf(package->version, sizeof package->version, "%s", manifest->version);
+
+    if (explicit_name != NULL && strcmp(explicit_name, manifest->name) == 0)
+        package->explicit = 1;
+
+    return 0;
+}
+
+static int install_one(struct pkg_context* context, const struct plan_entry* entry,
+                       int explicit, char* error, size_t error_size) {
+    char archive_url[PKG_STORE_PATH_MAX];
+
+    pkg_store_archive_url(context->index_url, entry->package->name, entry->version->version,
+                          archive_url, sizeof archive_url);
+
+    struct transaction transaction = {0};
+
+    transaction.context = context;
+
+    snprintf(transaction.archive, sizeof transaction.archive, "%s/.pkg/tmp/%s-%s.tar.gz",
+             context->store.root, entry->package->name, entry->version->version);
+    snprintf(transaction.plain, sizeof transaction.plain, "%s/.pkg/tmp/%s-%s.tar",
+             context->store.root, entry->package->name, entry->version->version);
+    snprintf(transaction.staging, sizeof transaction.staging, "%s/.pkg/tmp/stage-%ld",
+             context->store.root, (long) getpid());
+
+    if (pkg_store_fetch(archive_url, transaction.archive, error, error_size) != 0)
+        return -1;
+
+    char digest[PKG_SHA256_HEX_SIZE];
+
+    if (hash_file(transaction.archive, digest, error, error_size) != 0)
+        goto failed;
+
+    if (strcmp(digest, entry->version->sha256) != 0) {
+        fail(error, error_size, "archive digest mismatch for %s", entry->package->name);
+
+        goto failed;
+    }
+
+    struct stat info;
+
+    if (stat(transaction.archive, &info) != 0 ||
+        (unsigned long long) info.st_size != entry->version->size) {
+        fail(error, error_size, "archive size mismatch for %s", entry->package->name);
+
+        goto failed;
+    }
+
+    FILE* compressed = fopen(transaction.archive, "rb");
+
+    if (compressed == NULL) {
+        fail(error, error_size, "cannot read the archive");
+
+        goto failed;
+    }
+
+    FILE* plain = fopen(transaction.plain, "wb");
+
+    if (plain == NULL) {
+        fclose(compressed);
+        fail(error, error_size, "cannot create the decompressed archive");
+
+        goto failed;
+    }
+
+    const int gunzip = pkg_gunzip(compressed, plain, 256u << 20, error, error_size);
+
+    fclose(plain);
+    fclose(compressed);
+
+    if (gunzip != 0)
+        goto failed;
+
+    FILE* tar_file = fopen(transaction.plain, "rb");
+
+    if (tar_file == NULL) {
+        fail(error, error_size, "cannot read the decompressed archive");
+
+        goto failed;
+    }
+
+    struct pkg_tar tar = {0};
+
+    tar.file = tar_file;
+
+    struct pkg_tar_entry entry_json;
+    struct pkg_manifest  manifest;
+
+    if (pkg_tar_next(&tar, &entry_json, error, error_size) != 1 ||
+        strcmp(entry_json.path, "package.json") != 0 || entry_json.type != pkg_tar_file) {
+        fclose(tar_file);
+        fail(error, error_size, "archive does not start with package.json");
+
+        goto failed;
+    }
+
+    if (entry_json.size > manifest_limit) {
+        fclose(tar_file);
+        fail(error, error_size, "package.json is too large");
+
+        goto failed;
+    }
+
+    char* json = malloc((size_t) entry_json.size + 1);
+
+    if (json == NULL) {
+        fclose(tar_file);
+        fail(error, error_size, "out of memory");
+
+        goto failed;
+    }
+
+    size_t read_total = 0;
+
+    while (read_total < entry_json.size) {
+        const size_t got = pkg_tar_read(&tar, json + read_total,
+                                        (size_t) entry_json.size - read_total);
+
+        if (got == 0)
+            break;
+
+        read_total += got;
+    }
+
+    fclose(tar_file);
+
+    if (read_total != entry_json.size) {
+        free(json);
+        fail(error, error_size, "truncated package.json");
+
+        goto failed;
+    }
+
+    json[read_total] = '\0';
+
+    if (pkg_manifest_parse(json, read_total, &manifest, error, error_size) != 0) {
+        free(json);
+
+        goto failed;
+    }
+
+    free(json);
+
+    if (strcmp(manifest.name, entry->package->name) != 0 ||
+        strcmp(manifest.version, entry->version->version) != 0) {
+        pkg_manifest_free(&manifest);
+        fail(error, error_size, "manifest identity does not match the index");
+
+        goto failed;
+    }
+
+    if (manifest.user_count != 0) {
+        pkg_manifest_free(&manifest);
+        fail(error, error_size, "user creation is not implemented yet");
+
+        goto failed;
+    }
+
+    if (pkg_store_mkdirs(transaction.staging, error, error_size) != 0) {
+        pkg_manifest_free(&manifest);
+
+        goto failed;
+    }
+
+    tar_file = fopen(transaction.plain, "rb");
+
+    if (tar_file == NULL) {
+        pkg_manifest_free(&manifest);
+        fail(error, error_size, "cannot reopen the decompressed archive");
+
+        goto failed;
+    }
+
+    // Skip package.json again, then match the payload against the manifest.
+    struct pkg_tar second = {0};
+
+    second.file = tar_file;
+
+    struct pkg_tar_entry skipped;
+
+    if (pkg_tar_next(&second, &skipped, error, error_size) != 1) {
+        fclose(tar_file);
+        pkg_manifest_free(&manifest);
+        fail(error, error_size, "cannot read the archive");
+
+        goto failed;
+    }
+
+    const int applied = apply_manifest(&transaction, &manifest, &second, error, error_size);
+
+    fclose(tar_file);
+
+    if (applied != 0) {
+        pkg_manifest_free(&manifest);
+
+        goto failed;
+    }
+
+    if (commit(&transaction, &manifest, explicit ? manifest.name : NULL, error,
+               error_size) != 0) {
+        pkg_manifest_free(&manifest);
+
+        goto rollback;
+    }
+
+    char state_file[PKG_STORE_PATH_MAX];
+    state_path(context, state_file, sizeof state_file);
+
+    if (pkg_state_save(state_file, &context->state, error, error_size) != 0) {
+        pkg_manifest_free(&manifest);
+
+        goto rollback;
+    }
+
+    pkg_manifest_free(&manifest);
+
+    free(transaction.moved);
+    free(transaction.backed);
+
+    remove(transaction.archive);
+    remove(transaction.plain);
+
+    remove_tree(transaction.staging);
+
+    return 0;
+
+rollback:
+    rollback(&transaction);
+    remove(transaction.archive);
+    remove(transaction.plain);
+    free(transaction.moved);
+    free(transaction.backed);
+
+    return -1;
+
+failed:
+    remove(transaction.archive);
+    remove(transaction.plain);
+
+    return -1;
+}
+
+int pkg_op_install(struct pkg_context* context, const char* name, const char* version,
+                   char* error, size_t error_size) {
+    if (load_index(context, error, error_size) != 0)
+        return -1;
+
+    struct plan plan = {0};
+
+    const struct pkg_index_package* package = pkg_index_find(&context->index, name);
+
+    if (package == NULL)
+        return fail(error, error_size, "package %s is not in the index", name);
+
+    if (version != NULL) {
+        const struct pkg_index_version* exact = pkg_index_find_version(package, version);
+
+        if (exact == NULL)
+            return fail(error, error_size, "package %s has no version %s", name, version);
+
+        if (plan.count == sizeof plan.entries / sizeof plan.entries[0])
+            return fail(error, error_size, "too many packages to install");
+
+        plan.entries[plan.count++] = (struct plan_entry){package, exact, 1};
+
+        for (size_t index = 0; index < exact->dependency_count; ++index) {
+            const struct pkg_dependency* dependency = &exact->dependencies[index];
+
+            struct pkg_constraint parsed;
+
+            if (dependency->constraint[0] != '\0' &&
+                !pkg_constraint_parse(dependency->constraint, &parsed))
+                return fail(error, error_size, "invalid constraint for %s", dependency->name);
+
+            if (plan_add(context, &plan, dependency->name,
+                         dependency->constraint[0] != '\0' ? &parsed : NULL, 0, 1, error,
+                         error_size) != 0)
+                return -1;
+        }
+    }
+    else if (plan_add(context, &plan, name, NULL, 1, 0, error, error_size) != 0) {
+        return -1;
+    }
+
+    for (size_t index = 0; index < plan.count; ++index) {
+        const struct plan_entry* entry = &plan.entries[index];
+
+        struct pkg_state_package* installed = pkg_state_find(&context->state,
+                                                             entry->package->name);
+
+        if (installed != NULL && strcmp(installed->version, entry->version->version) == 0) {
+            if (entry->explicit) {
+                installed->explicit = 1;
+
+                char state_file[PKG_STORE_PATH_MAX];
+                state_path(context, state_file, sizeof state_file);
+
+                if (pkg_state_save(state_file, &context->state, error, error_size) != 0)
+                    return -1;
+            }
+
+            continue;
+        }
+
+        if (install_one(context, entry, entry->explicit, error, error_size) != 0)
+            return -1;
+
+        printf("%s %s %s\n", entry->explicit ? "installed" : "installed dependency",
+               entry->package->name, entry->version->version);
+    }
+
+    return 0;
+}
+
+/* ---- remove ---------------------------------------------------------- */
+
+static int remove_files(struct pkg_context* context, const char* name, int purge,
+                        size_t error_size) {
+    (void) error_size;
+
+    struct pkg_state* state = &context->state;
+    size_t            kept  = 0;
+
+    for (size_t index = 0; index < state->file_count; ++index) {
+        struct pkg_state_file* record = &state->files[index];
+
+        if (strcmp(record->package, name) != 0) {
+            state->files[kept++] = *record;
+
+            continue;
+        }
+
+        if (record->config && !purge)
+            continue;
+
+        char target[PKG_STORE_PATH_MAX];
+
+        pkg_store_path(&context->store, record->path, target, sizeof target);
+
+        remove(target);
+    }
+
+    state->file_count = kept;
+
+    return 0;
+}
+
+static int remove_package(struct pkg_context* context, const char* name, int purge,
+                          char* error, size_t error_size) {
+    struct pkg_state* state = &context->state;
+
+    struct pkg_state_package* package = pkg_state_find(state, name);
+
+    if (package == NULL)
+        return fail(error, error_size, "%s is not installed", name);
+
+    char version[PKG_VERSION_TEXT_MAX];
+
+    snprintf(version, sizeof version, "%s", package->version);
+
+    if (remove_files(context, name, purge, error_size) != 0)
+        return -1;
+
+    size_t kept = 0;
+
+    for (size_t index = 0; index < state->package_count; ++index) {
+        if (strcmp(state->packages[index].name, name) == 0)
+            continue;
+
+        state->packages[kept++] = state->packages[index];
+    }
+
+    state->package_count = kept;
+
+    char state_file[PKG_STORE_PATH_MAX];
+    state_path(context, state_file, sizeof state_file);
+
+    if (pkg_state_save(state_file, &context->state, error, error_size) != 0)
+        return -1;
+
+    printf("removed %s %s%s\n", name, version, purge ? " (purged)" : "");
+
+    return 0;
+}
+
+static int autoremove(struct pkg_context* context, char* error, size_t error_size) {
+    struct pkg_state* state = &context->state;
+
+    int progress = 1;
+
+    while (progress) {
+        progress = 0;
+
+        for (size_t index = 0; index < state->package_count; ++index) {
+            struct pkg_state_package* package = &state->packages[index];
+
+            if (package->explicit)
+                continue;
+
+            // Keep a dependency while any installed package requires it.
+            int needed = 0;
+
+            for (size_t other = 0; other < state->package_count && !needed; ++other) {
+                if (strcmp(state->packages[other].name, package->name) == 0)
+                    continue;
+
+                const struct pkg_index_package* indexed =
+                    pkg_index_find(&context->index, state->packages[other].name);
+
+                if (indexed == NULL)
+                    continue;
+
+                const struct pkg_index_version* version =
+                    pkg_index_find_version(indexed, state->packages[other].version);
+
+                if (version == NULL)
+                    continue;
+
+                for (size_t dependency = 0; dependency < version->dependency_count;
+                     ++dependency) {
+                    if (strcmp(version->dependencies[dependency].name, package->name) == 0) {
+                        needed = 1;
+
+                        break;
+                    }
+                }
+            }
+
+            if (needed)
+                continue;
+
+            char name[PKG_NAME_MAX];
+
+            snprintf(name, sizeof name, "%s", package->name);
+
+            if (remove_package(context, name, 0, error, error_size) != 0)
+                return -1;
+
+            progress = 1;
+
+            break;
+        }
+    }
+
+    return 0;
+}
+
+int pkg_op_remove(struct pkg_context* context, const char* name, int purge, int keep_deps,
+                  char* error, size_t error_size) {
+    if (remove_package(context, name, purge, error, error_size) != 0)
+        return -1;
+
+    if (!keep_deps) {
+        if (load_index(context, error, error_size) == 0)
+            return autoremove(context, error, error_size);
+    }
+
+    return 0;
+}
+
+/* ---- upgrade --------------------------------------------------------- */
+
+int pkg_op_upgrade(struct pkg_context* context, char* error, size_t error_size) {
+    if (load_index(context, error, error_size) != 0)
+        return -1;
+
+    for (;;) {
+        struct pkg_state_package* target = NULL;
+
+        for (size_t index = 0; index < context->state.package_count; ++index) {
+            struct pkg_state_package* package = &context->state.packages[index];
+
+            const struct pkg_index_package* indexed =
+                pkg_index_find(&context->index, package->name);
+
+            if (indexed == NULL)
+                continue;
+
+            const struct pkg_index_version* best = pkg_index_best(indexed, NULL);
+
+            if (best == NULL)
+                continue;
+
+            struct pkg_version installed_version;
+            struct pkg_version best_version;
+
+            if (!pkg_version_parse(package->version, &installed_version) ||
+                !pkg_version_parse(best->version, &best_version))
+                continue;
+
+            if (pkg_version_compare(&best_version, &installed_version) > 0) {
+                target = package;
+
+                break;
+            }
+        }
+
+        if (target == NULL)
+            return 0;
+
+        struct plan_entry entry = {pkg_index_find(&context->index, target->name),
+                                   pkg_index_best(pkg_index_find(&context->index, target->name),
+                                                  NULL),
+                                   target->explicit};
+
+        if (entry.package == NULL || entry.version == NULL)
+            return fail(error, error_size, "cannot resolve an upgrade for %s", target->name);
+
+        if (install_one(context, &entry, entry.explicit, error, error_size) != 0)
+            return -1;
+
+        printf("upgraded %s to %s\n", entry.package->name, entry.version->version);
+    }
+}
+
+/* ---- list / status --------------------------------------------------- */
+
+int pkg_op_list(struct pkg_context* context, char* error, size_t error_size) {
+    (void) error;
+    (void) error_size;
+
+    for (size_t index = 0; index < context->state.package_count; ++index) {
+        const struct pkg_state_package* package = &context->state.packages[index];
+
+        printf("%s %s%s\n", package->name, package->version,
+               package->explicit ? "" : " (dependency)");
+    }
+
+    return 0;
+}
+
+int pkg_op_status(struct pkg_context* context, char* error, size_t error_size) {
+    (void) error;
+    (void) error_size;
+
+    printf("root: %s\n", context->store.root);
+    printf("arch: %s\n", context->state.arch[0] != '\0' ? context->state.arch : "(unknown)");
+    printf("repo: %s\n", context->state.repo[0] != '\0' ? context->state.repo : "(none)");
+    printf("packages: %zu\n", context->state.package_count);
+    printf("files: %zu\n", context->state.file_count);
+
+    return 0;
+}
