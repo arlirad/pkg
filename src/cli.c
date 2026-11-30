@@ -162,9 +162,14 @@ void pkg_command_free(struct pkg_command* command) {
     if (command == NULL)
         return;
 
+    // `operands` is the array the parser allocated; the strings inside it
+    // point into argv and must not be freed.
     free(command->root);
+    free((void*) command->operands);
 
-    command->root = NULL;
+    command->root          = NULL;
+    command->operands      = NULL;
+    command->operand_count = 0;
 }
 
 int pkg_parse_cli(int argc, char** argv, struct pkg_command* out) {
