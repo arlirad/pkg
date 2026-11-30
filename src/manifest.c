@@ -17,7 +17,6 @@ static int fail(char* error, size_t size, const char* text) {
 
 static int copy_text(char* destination, size_t capacity, const char* source) {
     const size_t length = strlen(source);
-
     if (length >= capacity)
         return -1;
 
@@ -43,31 +42,30 @@ static int valid_sha256(const char* text) {
 static int append_file(struct pkg_manifest* manifest, struct pkg_manifest_file* file) {
     struct pkg_manifest_file* grown =
         realloc(manifest->files, (manifest->file_count + 1) * sizeof *grown);
-
     if (grown == NULL)
         return -1;
 
-    manifest->files = grown;
+    manifest->files                         = grown;
     manifest->files[manifest->file_count++] = *file;
 
     return 0;
 }
 
-static int append_dependency(struct pkg_manifest* manifest, const struct pkg_dependency* dep) {
+static int append_dependency(struct pkg_manifest*         manifest,
+                             const struct pkg_dependency* dep) {
     struct pkg_dependency* grown =
         realloc(manifest->dependencies, (manifest->dependency_count + 1) * sizeof *grown);
-
     if (grown == NULL)
         return -1;
 
-    manifest->dependencies                = grown;
+    manifest->dependencies                               = grown;
     manifest->dependencies[manifest->dependency_count++] = *dep;
 
     return 0;
 }
 
 static int parse_dependencies(const struct pkg_json_value* list,
-                              struct pkg_manifest*        manifest, char* error,
+                              struct pkg_manifest* manifest, char* error,
                               size_t error_size) {
     if (list == NULL)
         return 0;
@@ -75,11 +73,13 @@ static int parse_dependencies(const struct pkg_json_value* list,
     if (list->type != pkg_json_array)
         return fail(error, error_size, "dependencies must be an array");
 
-    for (const struct pkg_json_value* entry = list->first; entry != NULL; entry = entry->next) {
+    for (const struct pkg_json_value* entry = list->first; entry != NULL;
+         entry                              = entry->next) {
         if (entry->type != pkg_json_object)
             return fail(error, error_size, "each dependency must be an object");
 
         const char* name = pkg_json_as_string(pkg_json_member(entry, "name"));
+
         if (name == NULL || strcmp(name, "") == 0)
             return fail(error, error_size, "dependency without a name");
 
@@ -97,10 +97,8 @@ static int parse_dependencies(const struct pkg_json_value* list,
             return fail(error, error_size, "dependency name is too long");
 
         const struct pkg_json_value* constraint = pkg_json_member(entry, "constraint");
-
         if (constraint != NULL) {
             const char* text = pkg_json_as_string(constraint);
-
             if (text == NULL)
                 return fail(error, error_size, "dependency constraint must be a string");
 
@@ -128,7 +126,8 @@ static int parse_users(const struct pkg_json_value* list, struct pkg_manifest* m
     if (list->type != pkg_json_array)
         return fail(error, error_size, "users must be an array");
 
-    for (const struct pkg_json_value* entry = list->first; entry != NULL; entry = entry->next) {
+    for (const struct pkg_json_value* entry = list->first; entry != NULL;
+         entry                              = entry->next) {
         if (entry->type != pkg_json_object)
             return fail(error, error_size, "each user must be an object");
 
@@ -143,18 +142,23 @@ static int parse_users(const struct pkg_json_value* list, struct pkg_manifest* m
             return fail(error, error_size, "user name is too long");
 
         const char* group = pkg_json_as_string(pkg_json_member(entry, "group"));
+
         if (group != NULL && copy_text(user.group, sizeof user.group, group) != 0)
             return fail(error, error_size, "user group is too long");
 
         const char* home = pkg_json_as_string(pkg_json_member(entry, "home"));
+
         if (home != NULL && copy_text(user.home, sizeof user.home, home) != 0)
             return fail(error, error_size, "user home is too long");
 
         const char* shell = pkg_json_as_string(pkg_json_member(entry, "shell"));
+
         if (shell != NULL && copy_text(user.shell, sizeof user.shell, shell) != 0)
             return fail(error, error_size, "user shell is too long");
 
-        const struct pkg_json_value* system = pkg_json_as_boolean(pkg_json_member(entry, "system"));
+        const struct pkg_json_value* system =
+            pkg_json_as_boolean(pkg_json_member(entry, "system"));
+
         user.system = system != NULL && system->boolean;
 
         struct pkg_manifest_user* grown =
@@ -163,15 +167,15 @@ static int parse_users(const struct pkg_json_value* list, struct pkg_manifest* m
         if (grown == NULL)
             return fail(error, error_size, "out of memory");
 
-        manifest->users = grown;
+        manifest->users                         = grown;
         manifest->users[manifest->user_count++] = user;
     }
 
     return 0;
 }
 
-int pkg_manifest_parse(const char* text, size_t length, struct pkg_manifest* out, char* error,
-                       size_t error_size) {
+int pkg_manifest_parse(const char* text, size_t length, struct pkg_manifest* out,
+                       char* error, size_t error_size) {
     memset(out, 0, sizeof *out);
 
     struct pkg_json document;
@@ -187,7 +191,8 @@ int pkg_manifest_parse(const char* text, size_t length, struct pkg_manifest* out
         return fail(error, error_size, "manifest root must be an object");
     }
 
-    const struct pkg_json_value* schema = pkg_json_as_integer(pkg_json_member(root, "schema"));
+    const struct pkg_json_value* schema =
+        pkg_json_as_integer(pkg_json_member(root, "schema"));
     const struct pkg_json_value* schema2 =
         pkg_json_as_integer(pkg_json_member(root, "format_schema"));
 
@@ -239,7 +244,9 @@ int pkg_manifest_parse(const char* text, size_t length, struct pkg_manifest* out
     if (license != NULL)
         copy_text(out->license, sizeof out->license, license);
 
-    const struct pkg_json_value* installed = pkg_json_as_integer(pkg_json_member(root, "installed_size"));
+    const struct pkg_json_value* installed =
+        pkg_json_as_integer(pkg_json_member(root, "installed_size"));
+
     if (installed != NULL && installed->integer >= 0)
         out->installed_size = (unsigned long long) installed->integer;
 
@@ -251,7 +258,8 @@ int pkg_manifest_parse(const char* text, size_t length, struct pkg_manifest* out
         return fail(error, error_size, "manifest without a files array");
     }
 
-    for (const struct pkg_json_value* entry = files->first; entry != NULL; entry = entry->next) {
+    for (const struct pkg_json_value* entry = files->first; entry != NULL;
+         entry                              = entry->next) {
         if (entry->type != pkg_json_object) {
             pkg_json_free(&document);
             pkg_manifest_free(out);
@@ -259,14 +267,18 @@ int pkg_manifest_parse(const char* text, size_t length, struct pkg_manifest* out
             return fail(error, error_size, "each file entry must be an object");
         }
 
-        const char* path = pkg_json_as_string(pkg_json_member(entry, "path"));
-        const char* kind = pkg_json_as_string(pkg_json_member(entry, "type"));
+        const char* path   = pkg_json_as_string(pkg_json_member(entry, "path"));
+        const char* kind   = pkg_json_as_string(pkg_json_member(entry, "type"));
         const char* digest = pkg_json_as_string(pkg_json_member(entry, "sha256"));
-        const struct pkg_json_value* mode = pkg_json_as_integer(pkg_json_member(entry, "mode"));
-        const struct pkg_json_value* size = pkg_json_as_integer(pkg_json_member(entry, "size"));
-        const struct pkg_json_value* config = pkg_json_as_boolean(pkg_json_member(entry, "config"));
+        const struct pkg_json_value* mode =
+            pkg_json_as_integer(pkg_json_member(entry, "mode"));
+        const struct pkg_json_value* size =
+            pkg_json_as_integer(pkg_json_member(entry, "size"));
+        const struct pkg_json_value* config =
+            pkg_json_as_boolean(pkg_json_member(entry, "config"));
 
-        if (path == NULL || kind == NULL || digest == NULL || mode == NULL || size == NULL) {
+        if (path == NULL || kind == NULL || digest == NULL || mode == NULL ||
+            size == NULL) {
             pkg_json_free(&document);
             pkg_manifest_free(out);
 
@@ -275,17 +287,20 @@ int pkg_manifest_parse(const char* text, size_t length, struct pkg_manifest* out
 
         struct pkg_manifest_file file = {0};
 
-        if (pkg_path_normalize(path, file.path, sizeof file.path, error, error_size) != 0) {
+        if (pkg_path_normalize(path, file.path, sizeof file.path, error, error_size) !=
+            0) {
             pkg_json_free(&document);
             pkg_manifest_free(out);
 
             return -1;
         }
 
-        if (strcmp(kind, "file") == 0)
+        if (strcmp(kind, "file") == 0) {
             file.is_dir = 0;
-        else if (strcmp(kind, "dir") == 0)
+        }
+        else if (strcmp(kind, "dir") == 0) {
             file.is_dir = 1;
+        }
         else {
             pkg_json_free(&document);
             pkg_manifest_free(out);
@@ -322,7 +337,8 @@ int pkg_manifest_parse(const char* text, size_t length, struct pkg_manifest* out
             pkg_json_free(&document);
             pkg_manifest_free(out);
 
-            return fail(error, error_size, "file digest must be 64 lowercase hex characters");
+            return fail(error, error_size,
+                        "file digest must be 64 lowercase hex characters");
         }
 
         memcpy(file.sha256, digest, sizeof file.sha256);
@@ -332,7 +348,8 @@ int pkg_manifest_parse(const char* text, size_t length, struct pkg_manifest* out
                 pkg_json_free(&document);
                 pkg_manifest_free(out);
 
-                return fail(error, error_size, "only paths under etc/ may be configuration files");
+                return fail(error, error_size,
+                            "only paths under etc/ may be configuration files");
             }
 
             file.is_config = 1;
@@ -355,10 +372,11 @@ int pkg_manifest_parse(const char* text, size_t length, struct pkg_manifest* out
         }
     }
 
-    const int status = parse_dependencies(pkg_json_member(root, "dependencies"), out, error,
-                                          error_size) == 0
-                           ? parse_users(pkg_json_member(root, "users"), out, error, error_size)
-                           : -1;
+    const int status =
+        parse_dependencies(pkg_json_member(root, "dependencies"), out, error,
+                           error_size) == 0
+            ? parse_users(pkg_json_member(root, "users"), out, error, error_size)
+            : -1;
 
     pkg_json_free(&document);
 

@@ -13,10 +13,10 @@ enum pkg_tar_type {
 };
 
 struct pkg_tar_entry {
-    char                path[PKG_TAR_PATH_MAX];
-    enum pkg_tar_type   type;
-    unsigned            mode;
-    unsigned long long  size;
+    char               path[PKG_TAR_PATH_MAX];
+    enum pkg_tar_type  type;
+    unsigned           mode;
+    unsigned long long size;
 };
 
 struct pkg_tar {

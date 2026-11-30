@@ -9,7 +9,7 @@
 // (RFC 1952).  Canonical Huffman codes are decoded bit by bit: slower than a
 // lookup-table inflate, and entirely fast enough for package archives.
 
-#define window_size   32768u
+#define window_size 32768u
 #define max_code_bits 15u
 
 struct bit_reader {
@@ -53,8 +53,9 @@ static void crc_init(void) {
     for (uint32_t index = 0; index < 256; ++index) {
         uint32_t value = index;
 
-        for (unsigned bit = 0; bit < 8; ++bit)
+        for (unsigned bit = 0; bit < 8; ++bit) {
             value = (value & 1u) != 0 ? 0xedb88320u ^ (value >> 1) : value >> 1;
+        }
 
         crc_table[index] = value;
     }
@@ -68,8 +69,9 @@ static uint32_t crc_update(uint32_t crc, const unsigned char* data, size_t lengt
 
     crc = ~crc;
 
-    for (size_t index = 0; index < length; ++index)
+    for (size_t index = 0; index < length; ++index) {
         crc = crc_table[(crc ^ data[index]) & 0xffu] ^ (crc >> 8);
+    }
 
     return ~crc;
 }
@@ -116,12 +118,14 @@ static unsigned bits_drop_to_byte(struct bit_reader* reader) {
 
 /* ---- Canonical Huffman ----------------------------------------------- */
 
-static int huffman_build(struct huffman* table, const unsigned char* lengths, unsigned count,
-                         char* error, size_t error_size, const char* label) {
+static int huffman_build(struct huffman* table, const unsigned char* lengths,
+                         unsigned count, char* error, size_t error_size,
+                         const char* label) {
     memset(table->counts, 0, sizeof table->counts);
 
-    for (unsigned symbol = 0; symbol < count; ++symbol)
+    for (unsigned symbol = 0; symbol < count; ++symbol) {
         ++table->counts[lengths[symbol]];
+    }
 
     table->counts[0] = 0;
 
@@ -142,8 +146,9 @@ static int huffman_build(struct huffman* table, const unsigned char* lengths, un
 
     offsets[1] = 0;
 
-    for (unsigned length = 1; length < max_code_bits; ++length)
+    for (unsigned length = 1; length < max_code_bits; ++length) {
         offsets[length + 1] = (unsigned short) (offsets[length] + table->counts[length]);
+    }
 
     for (unsigned symbol = 0; symbol < count; ++symbol) {
         if (lengths[symbol] != 0)
@@ -217,6 +222,7 @@ static int output_byte(struct output* out, unsigned char value, char* error,
     out->position              = (out->position + 1u) & (window_size - 1u);
 
     out->buffer[out->buffered++] = value;
+
     ++out->total;
 
     if (out->buffered == sizeof out->buffer)
@@ -274,20 +280,30 @@ static int inflate_block(struct bit_reader* reader, struct output* out, char* er
         unsigned char literal_lengths[288];
         unsigned char distance_lengths[30];
 
-        for (unsigned symbol = 0; symbol < 144; ++symbol)
+        for (unsigned symbol = 0; symbol < 144; ++symbol) {
             literal_lengths[symbol] = 8;
-        for (unsigned symbol = 144; symbol < 256; ++symbol)
+        }
+
+        for (unsigned symbol = 144; symbol < 256; ++symbol) {
             literal_lengths[symbol] = 9;
-        for (unsigned symbol = 256; symbol < 280; ++symbol)
+        }
+
+        for (unsigned symbol = 256; symbol < 280; ++symbol) {
             literal_lengths[symbol] = 7;
-        for (unsigned symbol = 280; symbol < 288; ++symbol)
+        }
+
+        for (unsigned symbol = 280; symbol < 288; ++symbol) {
             literal_lengths[symbol] = 8;
+        }
 
-        for (unsigned symbol = 0; symbol < 30; ++symbol)
+        for (unsigned symbol = 0; symbol < 30; ++symbol) {
             distance_lengths[symbol] = 5;
+        }
 
-        if (huffman_build(&literals, literal_lengths, 288, error, error_size, "fixed-literal") != 0 ||
-            huffman_build(&distances, distance_lengths, 30, error, error_size, "fixed-distance") != 0)
+        if (huffman_build(&literals, literal_lengths, 288, error, error_size,
+                          "fixed-literal") != 0 ||
+            huffman_build(&distances, distance_lengths, 30, error, error_size,
+                          "fixed-distance") != 0)
             return -1;
     }
     else {
@@ -318,7 +334,8 @@ static int inflate_block(struct bit_reader* reader, struct output* out, char* er
 
         struct huffman code_table;
 
-        if (huffman_build(&code_table, code_lengths, 19, error, error_size, "code-length") != 0)
+        if (huffman_build(&code_table, code_lengths, 19, error, error_size,
+                          "code-length") != 0)
             return -1;
 
         unsigned char lengths[288 + 32] = {0};
@@ -333,6 +350,7 @@ static int inflate_block(struct bit_reader* reader, struct output* out, char* er
 
             if (symbol < 16) {
                 lengths[index++] = (unsigned char) symbol;
+
                 continue;
             }
 
@@ -369,14 +387,16 @@ static int inflate_block(struct bit_reader* reader, struct output* out, char* er
             if (index + repeat > total)
                 return fail(error, error_size, "code length repeat overflow");
 
-            while (repeat-- != 0)
+            while (repeat-- != 0) {
                 lengths[index++] = (unsigned char) value;
+            }
         }
 
         if (lengths[256] == 0)
             return fail(error, error_size, "missing end-of-block code");
 
-        if (huffman_build(&literals, lengths, literal_count, error, error_size, "literal") != 0 ||
+        if (huffman_build(&literals, lengths, literal_count, error, error_size,
+                          "literal") != 0 ||
             huffman_build(&distances, lengths + literal_count, distance_count, error,
                           error_size, "distance") != 0)
             return -1;
@@ -385,17 +405,16 @@ static int inflate_block(struct bit_reader* reader, struct output* out, char* er
     static const unsigned short length_base[29] = {
         3,  4,  5,  6,  7,  8,  9,  10, 11,  13,  15,  17,  19,  23, 27,
         31, 35, 43, 51, 59, 67, 83, 99, 115, 131, 163, 195, 227, 258};
-    static const unsigned char length_extra[29] = {0, 0, 0, 0, 0, 0, 0, 0, 1, 1,
-                                                   1, 1, 2, 2, 2, 2, 3, 3, 3, 3,
-                                                   4, 4, 4, 4, 5, 5, 5, 5, 0};
+    static const unsigned char  length_extra[29]  = {0, 0, 0, 0, 0, 0, 0, 0, 1, 1,
+                                                     1, 1, 2, 2, 2, 2, 3, 3, 3, 3,
+                                                     4, 4, 4, 4, 5, 5, 5, 5, 0};
     static const unsigned short distance_base[30] = {
-        1,    2,    3,    4,    5,    7,     9,     13,    17,  25,
-        33,   49,   65,   97,   129,  193,   257,   385,   513, 769,
-        1025, 1537, 2049, 3073, 4097, 6145,  8193,  12289, 16385, 24577};
-    static const unsigned char distance_extra[30] = {0, 0, 0,  0,  1,  1,  2,  2,
-                                                     3, 3, 4,  4,  5,  5,  6,  6,
-                                                     7, 7, 8,  8,  9,  9,  10, 10,
-                                                     11, 11, 12, 12, 13, 13};
+        1,    2,    3,    4,    5,    7,    9,    13,    17,    25,
+        33,   49,   65,   97,   129,  193,  257,  385,   513,   769,
+        1025, 1537, 2049, 3073, 4097, 6145, 8193, 12289, 16385, 24577};
+    static const unsigned char distance_extra[30] = {
+        0, 0, 0, 0, 1, 1, 2, 2,  3,  3,  4,  4,  5,  5,  6,
+        6, 7, 7, 8, 8, 9, 9, 10, 10, 11, 11, 12, 12, 13, 13};
 
     for (;;) {
         unsigned symbol;
@@ -414,14 +433,12 @@ static int inflate_block(struct bit_reader* reader, struct output* out, char* er
             return (int) final;
 
         symbol -= 257;
-
         if (symbol >= 29)
             return fail(error, error_size, "invalid length symbol");
 
         unsigned extra = 0;
 
-        if (length_extra[symbol] != 0 &&
-            !bits_read(reader, length_extra[symbol], &extra))
+        if (length_extra[symbol] != 0 && !bits_read(reader, length_extra[symbol], &extra))
             return fail(error, error_size, "truncated length");
 
         const unsigned length = length_base[symbol] + extra;
@@ -447,7 +464,8 @@ static int inflate_block(struct bit_reader* reader, struct output* out, char* er
 
         for (unsigned index = 0; index < length; ++index) {
             const unsigned char byte =
-                out->window[(out->position + window_size - distance) & (window_size - 1u)];
+                out->window[(out->position + window_size - distance) &
+                            (window_size - 1u)];
 
             if (output_byte(out, byte, error, error_size) != 0)
                 return -1;
@@ -459,7 +477,6 @@ static int inflate_block(struct bit_reader* reader, struct output* out, char* er
 
 static int read_byte(FILE* file, unsigned* value) {
     const int byte = fgetc(file);
-
     if (byte == EOF)
         return 0;
 
@@ -541,7 +558,6 @@ int pkg_gunzip(FILE* in, FILE* out_file, size_t max_output, char* error,
 
     while (final == 0) {
         const int status = inflate_block(&reader, &out, error, error_size);
-
         if (status < 0)
             return -1;
 

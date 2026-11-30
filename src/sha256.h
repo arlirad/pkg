@@ -18,8 +18,8 @@ struct pkg_sha256 {
 void pkg_sha256_init(struct pkg_sha256* context);
 void pkg_sha256_update(struct pkg_sha256* context, const void* data, size_t length);
 void pkg_sha256_final(struct pkg_sha256* context,
-                      unsigned char digest[PKG_SHA256_DIGEST_SIZE]);
+                      unsigned char      digest[PKG_SHA256_DIGEST_SIZE]);
 
 /// Lowercase hex, NUL-terminated.
 void pkg_sha256_hex(const unsigned char digest[PKG_SHA256_DIGEST_SIZE],
-                    char out[PKG_SHA256_HEX_SIZE]);
+                    char                out[PKG_SHA256_HEX_SIZE]);

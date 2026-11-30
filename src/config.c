@@ -12,7 +12,6 @@ static int fail(char* error, size_t size, const char* text) {
 
 static int copy_text(char* destination, size_t capacity, const char* source) {
     const size_t length = strlen(source);
-
     if (length >= capacity)
         return -1;
 
@@ -22,8 +21,9 @@ static int copy_text(char* destination, size_t capacity, const char* source) {
 }
 
 static const char* skip_space(const char* text) {
-    while (*text == ' ' || *text == '\t')
+    while (*text == ' ' || *text == '\t') {
         ++text;
+    }
 
     return text;
 }
@@ -40,23 +40,27 @@ static void trim_end(char* text) {
 /// Value after `key:` on one line, with surrounding whitespace removed.
 static int take_value(const char* line, const char* key, char* out, size_t capacity) {
     const size_t key_length = strlen(key);
-    const char*  value      = skip_space(line + key_length);
+
+    const char* value = skip_space(line + key_length);
 
     if (*value != ':')
         return -1;
 
     ++value;
+
     value = skip_space(value);
 
     size_t length = strlen(value);
 
-    while (length > 0 && (value[length - 1] == ' ' || value[length - 1] == '\t'))
+    while (length > 0 && (value[length - 1] == ' ' || value[length - 1] == '\t')) {
         --length;
+    }
 
     if (length == 0 || length >= capacity)
         return -1;
 
     memcpy(out, value, length);
+
     out[length] = '\0';
 
     return 0;
@@ -67,7 +71,6 @@ int pkg_config_load(const char* path, struct pkg_config* config, char* error,
     memset(config, 0, sizeof *config);
 
     FILE* file = fopen(path, "rb");
-
     if (file == NULL)
         return 0; // no configuration: no default repository
 
@@ -83,7 +86,8 @@ int pkg_config_load(const char* path, struct pkg_config* config, char* error,
             continue;
 
         if (!in_repos) {
-            if (strncmp(content, "repos:", 6) != 0 || (content[6] != '\0' && content[6] != ' ')) {
+            if (strncmp(content, "repos:", 6) != 0 ||
+                (content[6] != '\0' && content[6] != ' ')) {
                 fclose(file);
 
                 return fail(error, error_size, "pkg.yaml: expected a repos: list");

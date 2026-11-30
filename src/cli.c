@@ -12,7 +12,8 @@ static const char usage_text[] =
     "usage: pkg [OPTIONS] OPERATION [--] [OPERAND...]\n"
     "\n"
     "Operations:\n"
-    "  sync                     validate and cache the repository index (requires --repo)\n"
+    "  sync                     validate and cache the repository index (requires "
+    "--repo)\n"
     "  install NAME [VERSION]   install a package\n"
     "  remove NAME              remove an installed package\n"
     "  list                     list installed packages\n"
@@ -54,8 +55,8 @@ static const char* normalize_actions(unsigned mask) {
     if (mask == 0)
         return NULL;
 
-    char text[sizeof order] = {0};
-    size_t used            = 0;
+    char   text[sizeof order] = {0};
+    size_t used               = 0;
 
     for (size_t index = 0; order[index] != '\0'; ++index) {
         const unsigned bit = index == 0 ? 1u : index == 1 ? 2u : index == 2 ? 4u : 8u;
@@ -100,7 +101,8 @@ static int validate_operands(const char* operation, int count, char* const* oper
     if (strcmp(operation, "install") == 0 || strcmp(operation, "sync-install") == 0) {
         if (count < 1 || count > 2)
             return pkg_fail("%s requires NAME and optionally VERSION",
-                        strcmp(operation, "sync-install") == 0 ? "-si" : "-i/install");
+                            strcmp(operation, "sync-install") == 0 ? "-si"
+                                                                   : "-i/install");
 
         if (!pkg_valid_name(operands[0]))
             return 1;
@@ -161,20 +163,22 @@ void pkg_command_free(struct pkg_command* command) {
         return;
 
     free(command->root);
+
     command->root = NULL;
 }
 
 int pkg_parse_cli(int argc, char** argv, struct pkg_command* out) {
-    const char* root      = NULL;
-    const char* repo      = NULL;
-    const char* arch      = NULL;
-    const char* config    = NULL;
-    int         purge     = 0;
-    int         keep_deps = 0;
-    unsigned    actions  = 0;
-    int         ends     = 0;
-    int         help     = 0;
-    int         positional = 0;
+    const char* root   = NULL;
+    const char* repo   = NULL;
+    const char* arch   = NULL;
+    const char* config = NULL;
+
+    int      purge      = 0;
+    int      keep_deps  = 0;
+    unsigned actions    = 0;
+    int      ends       = 0;
+    int      help       = 0;
+    int      positional = 0;
 
     const char* operation = NULL;
     const char* ambiguous = NULL;
@@ -211,7 +215,8 @@ int pkg_parse_cli(int argc, char** argv, struct pkg_command* out) {
             const char* name  = value + 2;
             const char* equal = strchr(name, '=');
 
-            const size_t name_length = equal == NULL ? strlen(name) : (size_t) (equal - name);
+            const size_t name_length =
+                equal == NULL ? strlen(name) : (size_t) (equal - name);
 
             if (equal == NULL && strcmp(value, "--purge") == 0) {
                 purge = 1;
@@ -237,7 +242,6 @@ int pkg_parse_cli(int argc, char** argv, struct pkg_command* out) {
             }
 
             const char* argument = equal != NULL ? equal + 1 : NULL;
-
             if (argument == NULL) {
                 if (index + 1 >= argc) {
                     free(operands);
@@ -332,8 +336,8 @@ int pkg_parse_cli(int argc, char** argv, struct pkg_command* out) {
         free(operands);
 
         return pkg_fail("ambiguous operand '%s': names an operation; use '--' before a "
-                    "package name that matches an operation",
-                    ambiguous);
+                        "package name that matches an operation",
+                        ambiguous);
     }
 
     if (operation == NULL)

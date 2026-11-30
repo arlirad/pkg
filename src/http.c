@@ -1,5 +1,4 @@
 #include "pkg.h"
-
 #include <curl/curl.h>
 
 #include <errno.h>
@@ -13,8 +12,9 @@ struct sink {
 
 static size_t write_body(char* data, size_t size, size_t count, void* context) {
     struct sink* sink = context;
-    size_t       bytes;
-    size_t       written;
+
+    size_t bytes;
+    size_t written;
 
     bytes = size * count;
 
@@ -46,12 +46,13 @@ static int ensure_curl(void) {
 }
 
 int pkg_fetch(const char* url, const char* path, char* error, size_t error_size) {
-    FILE*         file;
-    CURL*         curl;
-    CURLcode      result;
-    struct sink   sink;
-    char          curl_error[CURL_ERROR_SIZE] = {0};
-    int           closed;
+    FILE*       file;
+    CURL*       curl;
+    CURLcode    result;
+    struct sink sink;
+
+    char curl_error[CURL_ERROR_SIZE] = {0};
+    int  closed;
 
     if (url == NULL || path == NULL) {
         set_error(error, error_size, "missing URL or path");

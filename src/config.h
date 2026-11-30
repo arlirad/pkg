@@ -3,7 +3,7 @@
 #include <stddef.h>
 
 #define PKG_CONFIG_MAX_REPOS 16
-#define PKG_URL_MAX          1024
+#define PKG_URL_MAX 1024
 
 struct pkg_repo {
     char name[64];

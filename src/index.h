@@ -6,12 +6,12 @@
 #include <stddef.h>
 
 struct pkg_index_version {
-    char                      version[PKG_VERSION_TEXT_MAX];
-    char                      compression[16];
-    char                      sha256[PKG_SHA256_MAX];
-    unsigned long long        size;
-    struct pkg_dependency*    dependencies;
-    size_t                    dependency_count;
+    char                   version[PKG_VERSION_TEXT_MAX];
+    char                   compression[16];
+    char                   sha256[PKG_SHA256_MAX];
+    unsigned long long     size;
+    struct pkg_dependency* dependencies;
+    size_t                 dependency_count;
 };
 
 struct pkg_index_package {
@@ -37,11 +37,11 @@ int pkg_index_parse(const char* text, size_t length, struct pkg_index* out, char
 void pkg_index_free(struct pkg_index* index);
 
 const struct pkg_index_package* pkg_index_find(const struct pkg_index* index,
-                                               const char* name);
+                                               const char*             name);
 
-const struct pkg_index_version* pkg_index_find_version(const struct pkg_index_package* package,
-                                                       const char* version);
+const struct pkg_index_version*
+pkg_index_find_version(const struct pkg_index_package* package, const char* version);
 
 /// Newest version satisfying `constraint` (NULL for no constraint).
 const struct pkg_index_version* pkg_index_best(const struct pkg_index_package* package,
-                                               const struct pkg_constraint*    constraint);
+                                               const struct pkg_constraint* constraint);

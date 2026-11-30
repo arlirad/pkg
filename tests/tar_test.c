@@ -1,5 +1,4 @@
 #include "tar.h"
-
 #include "tar_blobs.h"
 
 #include <assert.h>
@@ -20,7 +19,8 @@ static FILE* seed(const unsigned char* data, size_t length) {
 static void expect_entry(struct pkg_tar* tar, const char* path, enum pkg_tar_type type,
                          unsigned mode, unsigned long long size, const char* label) {
     struct pkg_tar_entry entry;
-    char                 error[256] = {0};
+
+    char error[256] = {0};
 
     const int status = pkg_tar_next(tar, &entry, error, sizeof error);
 
@@ -69,7 +69,8 @@ static void test_ustar() {
     expect_data(&tar, "conf=1\n", 7, "conf");
 
     struct pkg_tar_entry entry;
-    char                 error[256] = {0};
+
+    char error[256] = {0};
 
     assert(pkg_tar_next(&tar, &entry, error, sizeof error) == 0);
 
@@ -83,13 +84,15 @@ static void test_pax_long_path() {
 
     tar.file = file;
 
-    char expected[256] = {0};
-    size_t used        = 0;
+    char   expected[256] = {0};
+    size_t used          = 0;
 
     used += (size_t) snprintf(expected, sizeof expected, "deep");
 
-    for (int index = 0; index < 12; ++index)
-        used += (size_t) snprintf(expected + used, sizeof expected - used, "/segment%02d", index);
+    for (int index = 0; index < 12; ++index) {
+        used += (size_t) snprintf(expected + used, sizeof expected - used, "/segment%02d",
+                                  index);
+    }
 
     snprintf(expected + used, sizeof expected - used, "/payload.txt");
 
@@ -97,7 +100,8 @@ static void test_pax_long_path() {
     expect_data(&tar, "data", 4, "pax");
 
     struct pkg_tar_entry entry;
-    char                 error[256] = {0};
+
+    char error[256] = {0};
 
     assert(pkg_tar_next(&tar, &entry, error, sizeof error) == 0);
 
@@ -109,14 +113,16 @@ static void expect_rejected(const unsigned char* data, size_t length, const char
 
     struct pkg_tar       tar = {0};
     struct pkg_tar_entry entry;
-    char                 error[256] = {0};
+
+    char error[256] = {0};
 
     tar.file = file;
 
     int status = 1;
 
-    while (status == 1)
+    while (status == 1) {
         status = pkg_tar_next(&tar, &entry, error, sizeof error);
+    }
 
     if (status != -1) {
         fprintf(stderr, "%s: expected rejection, got %d\n", label, status);

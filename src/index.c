@@ -15,7 +15,6 @@ static int fail(char* error, size_t size, const char* text) {
 
 static int copy_text(char* destination, size_t capacity, const char* source) {
     const size_t length = strlen(source);
-
     if (length >= capacity)
         return -1;
 
@@ -39,7 +38,7 @@ static int valid_sha256(const char* text) {
 }
 
 static int parse_dependencies(const struct pkg_json_value* list,
-                              struct pkg_index_version*   version, char* error,
+                              struct pkg_index_version* version, char* error,
                               size_t error_size) {
     if (list == NULL)
         return 0;
@@ -47,7 +46,8 @@ static int parse_dependencies(const struct pkg_json_value* list,
     if (list->type != pkg_json_array)
         return fail(error, error_size, "dependencies must be an array");
 
-    for (const struct pkg_json_value* entry = list->first; entry != NULL; entry = entry->next) {
+    for (const struct pkg_json_value* entry = list->first; entry != NULL;
+         entry                              = entry->next) {
         if (entry->type != pkg_json_object)
             return fail(error, error_size, "each dependency must be an object");
 
@@ -74,11 +74,10 @@ static int parse_dependencies(const struct pkg_json_value* list,
 
         struct pkg_dependency* grown = realloc(
             version->dependencies, (version->dependency_count + 1) * sizeof *grown);
-
         if (grown == NULL)
             return fail(error, error_size, "out of memory");
 
-        version->dependencies = grown;
+        version->dependencies                              = grown;
         version->dependencies[version->dependency_count++] = dependency;
     }
 
@@ -87,8 +86,10 @@ static int parse_dependencies(const struct pkg_json_value* list,
 
 void pkg_index_free(struct pkg_index* index) {
     for (size_t package = 0; package < index->package_count; ++package) {
-        for (size_t version = 0; version < index->packages[package].version_count; ++version)
+        for (size_t version = 0; version < index->packages[package].version_count;
+             ++version) {
             free(index->packages[package].versions[version].dependencies);
+        }
 
         free(index->packages[package].versions);
     }
@@ -116,7 +117,8 @@ int pkg_index_parse(const char* text, size_t length, struct pkg_index* out, char
         return fail(error, error_size, "index root must be an object");
     }
 
-    const struct pkg_json_value* schema = pkg_json_as_integer(pkg_json_member(root, "schema"));
+    const struct pkg_json_value* schema =
+        pkg_json_as_integer(pkg_json_member(root, "schema"));
 
     if (schema == NULL || schema->integer != 2) {
         pkg_json_free(&document);
@@ -156,7 +158,7 @@ int pkg_index_parse(const char* text, size_t length, struct pkg_index* out, char
     }
 
     for (const struct pkg_json_value* entry = packages->first; entry != NULL;
-         entry = entry->next) {
+         entry                              = entry->next) {
         if (entry->type != pkg_json_object || entry->key == NULL ||
             !pkg_valid_name(entry->key)) {
             pkg_json_free(&document);
@@ -184,7 +186,7 @@ int pkg_index_parse(const char* text, size_t length, struct pkg_index* out, char
         }
 
         for (const struct pkg_json_value* version = versions->first; version != NULL;
-             version = version->next) {
+             version                              = version->next) {
             if (version->type != pkg_json_object || version->key == NULL) {
                 pkg_json_free(&document);
                 pkg_index_free(out);
@@ -223,7 +225,8 @@ int pkg_index_parse(const char* text, size_t length, struct pkg_index* out, char
                 return fail(error, error_size, "unsupported archive compression");
             }
 
-            if (copy_text(record.compression, sizeof record.compression, compression) != 0) {
+            if (copy_text(record.compression, sizeof record.compression, compression) !=
+                0) {
                 pkg_json_free(&document);
                 pkg_index_free(out);
 
@@ -243,13 +246,14 @@ int pkg_index_parse(const char* text, size_t length, struct pkg_index* out, char
                 pkg_json_free(&document);
                 pkg_index_free(out);
 
-                return fail(error, error_size, "archive size must be a non-negative integer");
+                return fail(error, error_size,
+                            "archive size must be a non-negative integer");
             }
 
             record.size = (unsigned long long) size->integer;
 
-            if (parse_dependencies(pkg_json_member(version, "dependencies"), &record, error,
-                                   error_size) != 0) {
+            if (parse_dependencies(pkg_json_member(version, "dependencies"), &record,
+                                   error, error_size) != 0) {
                 free(record.dependencies);
                 pkg_json_free(&document);
                 pkg_index_free(out);
@@ -257,9 +261,8 @@ int pkg_index_parse(const char* text, size_t length, struct pkg_index* out, char
                 return -1;
             }
 
-            struct pkg_index_version* grown = realloc(
-                package.versions, (package.version_count + 1) * sizeof *grown);
-
+            struct pkg_index_version* grown =
+                realloc(package.versions, (package.version_count + 1) * sizeof *grown);
             if (grown == NULL) {
                 free(record.dependencies);
                 pkg_json_free(&document);
@@ -268,13 +271,12 @@ int pkg_index_parse(const char* text, size_t length, struct pkg_index* out, char
                 return fail(error, error_size, "out of memory");
             }
 
-            package.versions                 = grown;
+            package.versions                          = grown;
             package.versions[package.version_count++] = record;
         }
 
-        struct pkg_index_package* grown = realloc(
-            out->packages, (out->package_count + 1) * sizeof *grown);
-
+        struct pkg_index_package* grown =
+            realloc(out->packages, (out->package_count + 1) * sizeof *grown);
         if (grown == NULL) {
             free(package.versions);
             pkg_json_free(&document);
@@ -283,7 +285,7 @@ int pkg_index_parse(const char* text, size_t length, struct pkg_index* out, char
             return fail(error, error_size, "out of memory");
         }
 
-        out->packages = grown;
+        out->packages                       = grown;
         out->packages[out->package_count++] = package;
     }
 
@@ -293,7 +295,7 @@ int pkg_index_parse(const char* text, size_t length, struct pkg_index* out, char
 }
 
 const struct pkg_index_package* pkg_index_find(const struct pkg_index* index,
-                                               const char* name) {
+                                               const char*             name) {
     for (size_t position = 0; position < index->package_count; ++position) {
         if (strcmp(index->packages[position].name, name) == 0)
             return &index->packages[position];
@@ -302,8 +304,8 @@ const struct pkg_index_package* pkg_index_find(const struct pkg_index* index,
     return NULL;
 }
 
-const struct pkg_index_version* pkg_index_find_version(const struct pkg_index_package* package,
-                                                       const char* version) {
+const struct pkg_index_version*
+pkg_index_find_version(const struct pkg_index_package* package, const char* version) {
     for (size_t position = 0; position < package->version_count; ++position) {
         if (strcmp(package->versions[position].version, version) == 0)
             return &package->versions[position];
@@ -313,7 +315,7 @@ const struct pkg_index_version* pkg_index_find_version(const struct pkg_index_pa
 }
 
 const struct pkg_index_version* pkg_index_best(const struct pkg_index_package* package,
-                                               const struct pkg_constraint*    constraint) {
+                                               const struct pkg_constraint* constraint) {
     const struct pkg_index_version* best = NULL;
     struct pkg_version              best_parsed;
 

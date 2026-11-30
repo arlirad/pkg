@@ -5,7 +5,7 @@
 #include <string.h>
 
 #define header_size 512u
-#define pax_limit   8192u
+#define pax_limit 8192u
 
 static int fail(char* error, size_t size, const char* text) {
     if (error != NULL && size != 0)
@@ -17,8 +17,9 @@ static int fail(char* error, size_t size, const char* text) {
 static size_t bounded_length(const char* text, size_t limit) {
     size_t length = 0;
 
-    while (length < limit && text[length] != '\0')
+    while (length < limit && text[length] != '\0') {
         ++length;
+    }
 
     return length;
 }
@@ -32,11 +33,13 @@ static int all_zero(const unsigned char* data, size_t length) {
     return 1;
 }
 
-static int parse_octal(const unsigned char* field, size_t length, unsigned long long* out) {
+static int parse_octal(const unsigned char* field, size_t length,
+                       unsigned long long* out) {
     size_t index = 0;
 
-    while (index < length && (field[index] == ' ' || field[index] == '\0'))
+    while (index < length && (field[index] == ' ' || field[index] == '\0')) {
         ++index;
+    }
 
     unsigned long long value  = 0;
     int                digits = 0;
@@ -46,6 +49,7 @@ static int parse_octal(const unsigned char* field, size_t length, unsigned long 
             return 0;
 
         value = value * 8 + (unsigned long long) (field[index] - '0');
+
         ++digits;
         ++index;
     }
@@ -61,8 +65,9 @@ static int parse_octal(const unsigned char* field, size_t length, unsigned long 
         return 0;
     }
 
-    while (index < length && (field[index] == ' ' || field[index] == '\0'))
+    while (index < length && (field[index] == ' ' || field[index] == '\0')) {
         ++index;
+    }
 
     if (index != length)
         return 0;
@@ -76,8 +81,9 @@ static int checksum_ok(const unsigned char* header) {
     unsigned long long computed = 0;
     unsigned long long stored   = 0;
 
-    for (size_t index = 0; index < header_size; ++index)
+    for (size_t index = 0; index < header_size; ++index) {
         computed += (index >= 148 && index < 156) ? ' ' : header[index];
+    }
 
     if (!parse_octal(header + 148, 8, &stored))
         return 0;
@@ -137,6 +143,7 @@ static int read_pax(FILE* file, unsigned long long size, char* path, size_t path
         while (offset + digits < size && buffer[offset + digits] >= '0' &&
                buffer[offset + digits] <= '9') {
             record = record * 10 + (unsigned long long) (buffer[offset + digits] - '0');
+
             ++digits;
         }
 
@@ -151,16 +158,14 @@ static int read_pax(FILE* file, unsigned long long size, char* path, size_t path
         ++body;
 
         const char* newline = memchr(body, '\n', (size_t) record - digits - 1);
-
         if (newline == NULL)
             return fail(error, error_size, "malformed PAX record");
 
         const char* equal = memchr(body, '=', (size_t) (newline - body));
-
         if (equal == NULL)
             return fail(error, error_size, "malformed PAX record");
 
-        const size_t key_length = (size_t) (equal - body);
+        const size_t key_length   = (size_t) (equal - body);
         const size_t value_length = (size_t) (newline - equal - 1);
 
         if (key_length >= 10 && memcmp(body, "GNU.sparse", 10) == 0)
@@ -171,6 +176,7 @@ static int read_pax(FILE* file, unsigned long long size, char* path, size_t path
                 return fail(error, error_size, "PAX path is too long");
 
             memcpy(path, equal + 1, value_length);
+
             path[value_length] = '\0';
         }
 
@@ -222,7 +228,6 @@ int pkg_tar_next(struct pkg_tar* tar, struct pkg_tar_entry* entry, char* error,
             return fail(error, error_size, "invalid member size");
 
         const char type = (char) header[156];
-
         if (type == 'x') {
             if (!read_pax(tar->file, size, pax_path, sizeof pax_path, error, error_size))
                 return -1;
@@ -261,8 +266,11 @@ int pkg_tar_next(struct pkg_tar* tar, struct pkg_tar_entry* entry, char* error,
                     return fail(error, error_size, "archive path is too long");
 
                 memcpy(combined, prefix, prefix_length);
+
                 combined[prefix_length] = '/';
+
                 memcpy(combined + prefix_length + 1, name, name_length);
+
                 combined[prefix_length + 1 + name_length] = '\0';
             }
             else {
@@ -270,6 +278,7 @@ int pkg_tar_next(struct pkg_tar* tar, struct pkg_tar_entry* entry, char* error,
                     return fail(error, error_size, "archive path is too long");
 
                 memcpy(combined, name, name_length);
+
                 combined[name_length] = '\0';
             }
 
@@ -287,6 +296,7 @@ int pkg_tar_next(struct pkg_tar* tar, struct pkg_tar_entry* entry, char* error,
         case '0':
         case '\0':
             entry->type = pkg_tar_file;
+
             break;
         case '5':
             entry->type = pkg_tar_dir;
@@ -320,7 +330,7 @@ int pkg_tar_next(struct pkg_tar* tar, struct pkg_tar_entry* entry, char* error,
         entry->size = size;
 
         tar->remaining = size;
-        tar->padding   = (size % header_size) == 0 ? 0 : header_size - (size % header_size);
+        tar->padding = (size % header_size) == 0 ? 0 : header_size - (size % header_size);
 
         return 1;
     }

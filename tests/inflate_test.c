@@ -1,5 +1,4 @@
 #include "inflate.h"
-
 #include "inflate_blobs.h"
 
 #include <assert.h>
@@ -8,8 +7,10 @@
 #include <string.h>
 
 static void fill_payload_b(unsigned char* data, size_t length) {
-    for (size_t index = 0; index < length; ++index)
-        data[index] = (unsigned char) ((('a' + (index % 26)) ^ ((index / 4096) & 0xff)) & 0xff);
+    for (size_t index = 0; index < length; ++index) {
+        data[index] =
+            (unsigned char) ((('a' + (index % 26)) ^ ((index / 4096) & 0xff)) & 0xff);
+    }
 }
 
 static FILE* seed(const unsigned char* data, size_t length) {
@@ -74,11 +75,14 @@ static int decompress(const unsigned char* data, size_t length, size_t limit,
     return status;
 }
 
-static void expect_ok(const unsigned char* data, size_t length, const unsigned char* payload,
-                      size_t payload_size, const char* label) {
-    char           error[256] = {0};
-    unsigned char* out        = NULL;
-    size_t         out_size   = 0;
+static void expect_ok(const unsigned char* data, size_t length,
+                      const unsigned char* payload, size_t payload_size,
+                      const char* label) {
+    char error[256] = {0};
+
+    unsigned char* out = NULL;
+
+    size_t out_size = 0;
 
     const int status = decompress(data, length, 0, &out, &out_size, error, sizeof error);
 
@@ -105,11 +109,14 @@ static void expect_ok(const unsigned char* data, size_t length, const unsigned c
 
 static void expect_failure(const unsigned char* data, size_t length, size_t limit,
                            const char* label) {
-    char           error[256] = {0};
-    unsigned char* out        = NULL;
-    size_t         out_size   = 0;
+    char error[256] = {0};
 
-    const int status = decompress(data, length, limit, &out, &out_size, error, sizeof error);
+    unsigned char* out = NULL;
+
+    size_t out_size = 0;
+
+    const int status =
+        decompress(data, length, limit, &out, &out_size, error, sizeof error);
 
     if (status == 0) {
         fprintf(stderr, "%s: unexpectedly succeeded\n", label);
@@ -125,10 +132,12 @@ static void test_streams() {
 
     expect_ok(blob_dynamic, blob_dynamic_size, (const unsigned char*) text, strlen(text),
               "dynamic");
+
     const char* named_text = "named member\n";
 
     expect_ok(blob_named, blob_named_size, (const unsigned char*) named_text,
               strlen(named_text), "named");
+
     const char* stored_text = "stored block payload\n";
 
     expect_ok(blob_stored, blob_stored_size, (const unsigned char*) stored_text,
@@ -138,8 +147,9 @@ static void test_streams() {
 
     assert(literals != NULL);
 
-    for (size_t index = 0; index < 256 * 100; ++index)
+    for (size_t index = 0; index < 256 * 100; ++index) {
         literals[index] = (unsigned char) (index % 256);
+    }
 
     expect_ok(blob_literals, blob_literals_size, literals, 256 * 100, "literals");
 

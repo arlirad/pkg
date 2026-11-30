@@ -47,7 +47,6 @@ static int parse_number(const char** cursor, unsigned* out) {
     else {
         while (is_digit(*value)) {
             number = number * 10 + (unsigned long) (*value - '0');
-
             if (number > 0xfffffffful)
                 return 0;
 
@@ -63,24 +62,26 @@ static int parse_number(const char** cursor, unsigned* out) {
 
 /// Validate one dot-separated identifier list (`prerelease` or `build
 /// metadata`) and print the prototype's diagnostic for the first bad entry.
-static int validate_identifiers(const char* version, const char* label,
-                                const char* text, int allow_leading_zeros) {
+static int validate_identifiers(const char* version, const char* label, const char* text,
+                                int allow_leading_zeros) {
     const char* cursor = text;
 
     for (;;) {
-        const char*  dot    = strchr(cursor, '.');
+        const char* dot = strchr(cursor, '.');
+
         const size_t length = dot == NULL ? strlen(cursor) : (size_t) (dot - cursor);
 
         if (length == 0)
-            return pkg_reject("invalid version '%s': empty %s identifier", version, label);
+            return pkg_reject("invalid version '%s': empty %s identifier", version,
+                              label);
 
         int numeric = 1;
 
         for (size_t index = 0; index < length; ++index) {
             if (!is_identifier_char(cursor[index]))
                 return pkg_reject("invalid version '%s': invalid %s identifier '%.*s' "
-                                "(expected [0-9A-Za-z-]+)",
-                                version, label, (int) length, cursor);
+                                  "(expected [0-9A-Za-z-]+)",
+                                  version, label, (int) length, cursor);
 
             if (!is_digit(cursor[index]))
                 numeric = 0;
@@ -101,11 +102,11 @@ static int validate_identifiers(const char* version, const char* label,
 
 static int copy_identifier(char* destination, const char* start, const char* end) {
     const size_t length = (size_t) (end - start);
-
     if (length >= PKG_VERSION_TEXT_MAX)
         return 0;
 
     memcpy(destination, start, length);
+
     destination[length] = '\0';
 
     return 1;
@@ -139,15 +140,17 @@ int pkg_version_parse(const char* text, struct pkg_version* out) {
     if (*cursor == '-') {
         prerelease = ++cursor;
 
-        while (*cursor != '\0' && *cursor != '+')
+        while (*cursor != '\0' && *cursor != '+') {
             ++cursor;
+        }
     }
 
     if (*cursor == '+') {
         build = ++cursor;
 
-        while (*cursor != '\0')
+        while (*cursor != '\0') {
             ++cursor;
+        }
     }
 
     if (*cursor != '\0')
@@ -194,21 +197,25 @@ static int compare_prerelease(const char* left, const char* right) {
     const char* right_cursor = right;
 
     for (;;) {
-        const char*  left_dot  = strchr(left_cursor, '.');
-        const char*  right_dot = strchr(right_cursor, '.');
+        const char* left_dot  = strchr(left_cursor, '.');
+        const char* right_dot = strchr(right_cursor, '.');
+
         const size_t left_length =
             left_dot == NULL ? strlen(left_cursor) : (size_t) (left_dot - left_cursor);
-        const size_t right_length =
-            right_dot == NULL ? strlen(right_cursor) : (size_t) (right_dot - right_cursor);
+        const size_t right_length = right_dot == NULL
+                                        ? strlen(right_cursor)
+                                        : (size_t) (right_dot - right_cursor);
 
         int left_value  = 1;
         int right_value = 1;
 
-        for (size_t index = 0; index < left_length && left_value != 0; ++index)
+        for (size_t index = 0; index < left_length && left_value != 0; ++index) {
             left_value = is_digit(left_cursor[index]);
+        }
 
-        for (size_t index = 0; index < right_length && right_value != 0; ++index)
+        for (size_t index = 0; index < right_length && right_value != 0; ++index) {
             right_value = is_digit(right_cursor[index]);
+        }
 
         if (left_value != right_value)
             return left_value ? -1 : 1; // numeric identifiers sort first

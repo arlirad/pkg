@@ -14,8 +14,9 @@ int pkg_path_normalize(const char* input, char* out, size_t capacity, char* erro
                        size_t error_size) {
     size_t length = strlen(input);
 
-    while (length > 0 && input[length - 1] == '/')
+    while (length > 0 && input[length - 1] == '/') {
         --length;
+    }
 
     if (length == 0)
         return fail(error, error_size, "empty path");
@@ -28,11 +29,11 @@ int pkg_path_normalize(const char* input, char* out, size_t capacity, char* erro
     for (size_t index = 0; index < length;) {
         size_t end = index;
 
-        while (end < length && input[end] != '/')
+        while (end < length && input[end] != '/') {
             ++end;
+        }
 
         const size_t segment = end - index;
-
         if (segment == 0) {
             index = end + 1;
 

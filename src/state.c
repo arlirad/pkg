@@ -17,7 +17,6 @@ static int fail(char* error, size_t size, const char* text) {
 
 static int copy_text(char* destination, size_t capacity, const char* source) {
     const size_t length = strlen(source);
-
     if (length >= capacity)
         return -1;
 
@@ -43,7 +42,7 @@ struct pkg_state_package* pkg_state_find(struct pkg_state* state, const char* na
 }
 
 const struct pkg_state_file* pkg_state_find_file(const struct pkg_state* state,
-                                                 const char* path) {
+                                                 const char*             path) {
     for (size_t index = 0; index < state->file_count; ++index) {
         if (strcmp(state->files[index].path, path) == 0)
             return &state->files[index];
@@ -52,7 +51,8 @@ const struct pkg_state_file* pkg_state_find_file(const struct pkg_state* state,
     return NULL;
 }
 
-int pkg_state_load(const char* path, struct pkg_state* state, char* error, size_t error_size) {
+int pkg_state_load(const char* path, struct pkg_state* state, char* error,
+                   size_t error_size) {
     memset(state, 0, sizeof *state);
 
     state->schema = 2;
@@ -78,7 +78,6 @@ int pkg_state_load(const char* path, struct pkg_state* state, char* error, size_
     rewind(file);
 
     char* text = malloc((size_t) length + 1);
-
     if (text == NULL) {
         fclose(file);
 
@@ -93,6 +92,7 @@ int pkg_state_load(const char* path, struct pkg_state* state, char* error, size_
     }
 
     text[length] = '\0';
+
     fclose(file);
 
     struct pkg_json document;
@@ -106,9 +106,11 @@ int pkg_state_load(const char* path, struct pkg_state* state, char* error, size_
     free(text);
 
     const struct pkg_json_value* root = document.root;
-    const struct pkg_json_value* schema = pkg_json_as_integer(pkg_json_member(root, "schema"));
+    const struct pkg_json_value* schema =
+        pkg_json_as_integer(pkg_json_member(root, "schema"));
 
-    if (root == NULL || root->type != pkg_json_object || schema == NULL || schema->integer != 2) {
+    if (root == NULL || root->type != pkg_json_object || schema == NULL ||
+        schema->integer != 2) {
         pkg_json_free(&document);
 
         return fail(error, error_size, "unsupported installed state schema (expected 2)");
@@ -127,12 +129,13 @@ int pkg_state_load(const char* path, struct pkg_state* state, char* error, size_
 
     if (packages != NULL && packages->type == pkg_json_object) {
         for (const struct pkg_json_value* entry = packages->first; entry != NULL;
-             entry = entry->next) {
+             entry                              = entry->next) {
             if (entry->type != pkg_json_object || entry->key == NULL) {
                 pkg_json_free(&document);
                 pkg_state_free(state);
 
-                return fail(error, error_size, "invalid package entry in the installed state");
+                return fail(error, error_size,
+                            "invalid package entry in the installed state");
             }
 
             struct pkg_state_package package = {0};
@@ -146,7 +149,8 @@ int pkg_state_load(const char* path, struct pkg_state* state, char* error, size_
 
             const char* version = pkg_json_as_string(pkg_json_member(entry, "version"));
 
-            if (version == NULL || copy_text(package.version, sizeof package.version, version) != 0) {
+            if (version == NULL ||
+                copy_text(package.version, sizeof package.version, version) != 0) {
                 pkg_json_free(&document);
                 pkg_state_free(state);
 
@@ -162,7 +166,7 @@ int pkg_state_load(const char* path, struct pkg_state* state, char* error, size_
 
             if (users != NULL && users->type == pkg_json_array) {
                 for (const struct pkg_json_value* user = users->first; user != NULL;
-                     user = user->next) {
+                     user                              = user->next) {
                     const char* name = pkg_json_as_string(user);
 
                     if (name == NULL || package.user_count == 8)
@@ -174,7 +178,6 @@ int pkg_state_load(const char* path, struct pkg_state* state, char* error, size_
 
             struct pkg_state_package* grown =
                 realloc(state->packages, (state->package_count + 1) * sizeof *grown);
-
             if (grown == NULL) {
                 pkg_json_free(&document);
                 pkg_state_free(state);
@@ -182,7 +185,7 @@ int pkg_state_load(const char* path, struct pkg_state* state, char* error, size_
                 return fail(error, error_size, "out of memory");
             }
 
-            state->packages = grown;
+            state->packages                         = grown;
             state->packages[state->package_count++] = package;
         }
     }
@@ -191,12 +194,13 @@ int pkg_state_load(const char* path, struct pkg_state* state, char* error, size_
 
     if (files != NULL && files->type == pkg_json_object) {
         for (const struct pkg_json_value* entry = files->first; entry != NULL;
-             entry = entry->next) {
+             entry                              = entry->next) {
             if (entry->type != pkg_json_object || entry->key == NULL) {
                 pkg_json_free(&document);
                 pkg_state_free(state);
 
-                return fail(error, error_size, "invalid file entry in the installed state");
+                return fail(error, error_size,
+                            "invalid file entry in the installed state");
             }
 
             struct pkg_state_file record = {0};
@@ -211,13 +215,15 @@ int pkg_state_load(const char* path, struct pkg_state* state, char* error, size_
 
             const char* package = pkg_json_as_string(pkg_json_member(entry, "package"));
             const char* digest  = pkg_json_as_string(pkg_json_member(entry, "sha256"));
-            const struct pkg_json_value* mode = pkg_json_as_integer(pkg_json_member(entry, "mode"));
+            const struct pkg_json_value* mode =
+                pkg_json_as_integer(pkg_json_member(entry, "mode"));
 
             if (package == NULL || digest == NULL || mode == NULL) {
                 pkg_json_free(&document);
                 pkg_state_free(state);
 
-                return fail(error, error_size, "incomplete file entry in the installed state");
+                return fail(error, error_size,
+                            "incomplete file entry in the installed state");
             }
 
             copy_text(record.package, sizeof record.package, package);
@@ -240,7 +246,7 @@ int pkg_state_load(const char* path, struct pkg_state* state, char* error, size_
                 return fail(error, error_size, "out of memory");
             }
 
-            state->files = grown;
+            state->files                      = grown;
             state->files[state->file_count++] = record;
         }
     }
@@ -283,7 +289,6 @@ int pkg_state_save(const char* path, const struct pkg_state* state, char* error,
         return fail(error, error_size, "state path is too long");
 
     FILE* file = fopen(temporary, "wb");
-
     if (file == NULL)
         return fail(error, error_size, "cannot create the installed state");
 
@@ -292,9 +297,15 @@ int pkg_state_save(const char* path, const struct pkg_state* state, char* error,
     fputs("{\n  \"schema\": 2,\n", file);
 
     fputs("  \"arch\": ", file);
-    if (write_string(file, state->arch) != 0) status = -1;
+
+    if (write_string(file, state->arch) != 0)
+        status = -1;
+
     fputs(",\n  \"repo\": ", file);
-    if (write_string(file, state->repo) != 0) status = -1;
+
+    if (write_string(file, state->repo) != 0)
+        status = -1;
+
     fputs(",\n", file);
 
     fputs("  \"packages\": {", file);
@@ -305,10 +316,13 @@ int pkg_state_save(const char* path, const struct pkg_state* state, char* error,
         fputs(index == 0 ? "\n" : ",\n", file);
         fputs("    ", file);
 
-        if (write_string(file, package->name) != 0) status = -1;
+        if (write_string(file, package->name) != 0)
+            status = -1;
 
         fputs(": {\"version\": ", file);
-        if (write_string(file, package->version) != 0) status = -1;
+
+        if (write_string(file, package->version) != 0)
+            status = -1;
 
         fputs(", \"explicit\": ", file);
         fputs(package->explicit ? "true" : "false", file);
@@ -319,7 +333,8 @@ int pkg_state_save(const char* path, const struct pkg_state* state, char* error,
             if (user != 0)
                 fputs(", ", file);
 
-            if (write_string(file, package->users[user]) != 0) status = -1;
+            if (write_string(file, package->users[user]) != 0)
+                status = -1;
         }
 
         fputs("]}", file);
@@ -335,13 +350,18 @@ int pkg_state_save(const char* path, const struct pkg_state* state, char* error,
         fputs(index == 0 ? "\n" : ",\n", file);
         fputs("    ", file);
 
-        if (write_string(file, record->path) != 0) status = -1;
+        if (write_string(file, record->path) != 0)
+            status = -1;
 
         fputs(": {\"package\": ", file);
-        if (write_string(file, record->package) != 0) status = -1;
+
+        if (write_string(file, record->package) != 0)
+            status = -1;
 
         fputs(", \"sha256\": ", file);
-        if (write_string(file, record->sha256) != 0) status = -1;
+
+        if (write_string(file, record->sha256) != 0)
+            status = -1;
 
         if (fprintf(file, ", \"mode\": %u, \"config\": %s}", record->mode,
                     record->config ? "true" : "false") < 0)

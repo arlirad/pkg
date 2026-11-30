@@ -35,8 +35,9 @@ static void store_be32(unsigned char* bytes, uint32_t value) {
 static void compress(struct pkg_sha256* context, const unsigned char* block) {
     uint32_t schedule[64];
 
-    for (unsigned index = 0; index < 16; ++index)
+    for (unsigned index = 0; index < 16; ++index) {
         schedule[index] = load_be32(block + index * 4);
+    }
 
     for (unsigned index = 16; index < 64; ++index) {
         const uint32_t previous  = schedule[index - 15];
@@ -60,13 +61,16 @@ static void compress(struct pkg_sha256* context, const unsigned char* block) {
     uint32_t h = context->state[7];
 
     for (unsigned index = 0; index < 64; ++index) {
-        const uint32_t sum1 = rotate_right(e, 6) ^ rotate_right(e, 11) ^ rotate_right(e, 25);
+        const uint32_t sum1 =
+            rotate_right(e, 6) ^ rotate_right(e, 11) ^ rotate_right(e, 25);
         const uint32_t choose = (e & f) ^ (~e & g);
-        const uint32_t temp1 = h + sum1 + choose + round_constants[index] + schedule[index];
+        const uint32_t temp1 =
+            h + sum1 + choose + round_constants[index] + schedule[index];
 
-        const uint32_t sum0 = rotate_right(a, 2) ^ rotate_right(a, 13) ^ rotate_right(a, 22);
+        const uint32_t sum0 =
+            rotate_right(a, 2) ^ rotate_right(a, 13) ^ rotate_right(a, 22);
         const uint32_t majority = (a & b) ^ (a & c) ^ (b & c);
-        const uint32_t temp2 = sum0 + majority;
+        const uint32_t temp2    = sum0 + majority;
 
         h = g;
         g = f;
@@ -140,29 +144,31 @@ void pkg_sha256_update(struct pkg_sha256* context, const void* data, size_t leng
 }
 
 void pkg_sha256_final(struct pkg_sha256* context,
-                      unsigned char digest[PKG_SHA256_DIGEST_SIZE]) {
+                      unsigned char      digest[PKG_SHA256_DIGEST_SIZE]) {
     const uint64_t bits = context->length * 8;
 
     unsigned char padding[72] = {0x80};
 
-    size_t padding_length = context->buffered < 56 ? 56 - context->buffered
-                                                   : 120 - context->buffered;
+    size_t padding_length =
+        context->buffered < 56 ? 56 - context->buffered : 120 - context->buffered;
 
     pkg_sha256_update(context, padding, padding_length);
 
     unsigned char tail[8];
 
-    for (unsigned index = 0; index < 8; ++index)
+    for (unsigned index = 0; index < 8; ++index) {
         tail[index] = (unsigned char) (bits >> (56 - index * 8));
+    }
 
     pkg_sha256_update(context, tail, sizeof tail);
 
-    for (unsigned index = 0; index < 8; ++index)
+    for (unsigned index = 0; index < 8; ++index) {
         store_be32(digest + index * 4, context->state[index]);
+    }
 }
 
 void pkg_sha256_hex(const unsigned char digest[PKG_SHA256_DIGEST_SIZE],
-                    char out[PKG_SHA256_HEX_SIZE]) {
+                    char                out[PKG_SHA256_HEX_SIZE]) {
     static const char digits[] = "0123456789abcdef";
 
     for (unsigned index = 0; index < PKG_SHA256_DIGEST_SIZE; ++index) {

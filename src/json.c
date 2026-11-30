@@ -4,18 +4,18 @@
 #include <stdlib.h>
 #include <string.h>
 
-#define max_depth  64
+#define max_depth 64
 #define max_values 200000
 
 struct parser {
-    const char*            begin;
-    const char*            cursor;
-    const char*            end;
-    struct pkg_json*       document;
-    size_t                 values;
-    int                    depth;
-    char*                  error;
-    size_t                 error_size;
+    const char*      begin;
+    const char*      cursor;
+    const char*      end;
+    struct pkg_json* document;
+    size_t           values;
+    int              depth;
+    char*            error;
+    size_t           error_size;
 };
 
 static int fail_at(struct parser* parser, const char* text, const char* position) {
@@ -32,9 +32,10 @@ static int fail(struct parser* parser, const char* text) {
 
 static void skip_space(struct parser* parser) {
     while (parser->cursor < parser->end &&
-           (*parser->cursor == ' ' || *parser->cursor == '\t' || *parser->cursor == '\n' ||
-            *parser->cursor == '\r'))
+           (*parser->cursor == ' ' || *parser->cursor == '\t' ||
+            *parser->cursor == '\n' || *parser->cursor == '\r')) {
         ++parser->cursor;
+    }
 }
 
 static struct pkg_json_value* allocate(struct parser* parser) {
@@ -42,18 +43,16 @@ static struct pkg_json_value* allocate(struct parser* parser) {
         return NULL;
 
     struct pkg_json_value* value = calloc(1, sizeof *value);
-
     if (value == NULL)
         return NULL;
 
-    if (parser->document->first == NULL) {
+    if (parser->document->first == NULL)
         parser->document->first = value;
-    }
-    else {
+    else
         parser->document->last->alloc_next = value;
-    }
 
     parser->document->last = value;
+
     ++parser->values;
 
     return value;
@@ -114,6 +113,7 @@ static int parse_string(struct parser* parser, char** out, size_t* out_length) {
 
     // Worst case is one byte per input byte; escapes only shrink.
     size_t capacity = 0;
+
     const char* probe = parser->cursor;
 
     while (probe < parser->end && *probe != '"') {
@@ -121,8 +121,9 @@ static int parse_string(struct parser* parser, char** out, size_t* out_length) {
         ++probe;
     }
 
-    char*  buffer = malloc(capacity + 1);
-    size_t used   = 0;
+    char* buffer = malloc(capacity + 1);
+
+    size_t used = 0;
 
     if (buffer == NULL)
         return fail(parser, "out of memory");
@@ -135,7 +136,6 @@ static int parse_string(struct parser* parser, char** out, size_t* out_length) {
         }
 
         const char value = *parser->cursor++;
-
         if (value == '"')
             break;
 
@@ -164,21 +164,27 @@ static int parse_string(struct parser* parser, char** out, size_t* out_length) {
         case '\\':
         case '/':
             buffer[used++] = escape;
+
             break;
         case 'b':
             buffer[used++] = '\b';
+
             break;
         case 'f':
             buffer[used++] = '\f';
+
             break;
         case 'n':
             buffer[used++] = '\n';
+
             break;
         case 'r':
             buffer[used++] = '\r';
+
             break;
         case 't':
             buffer[used++] = '\t';
+
             break;
         case 'u': {
             unsigned codepoint = 0;
@@ -191,7 +197,6 @@ static int parse_string(struct parser* parser, char** out, size_t* out_length) {
                 }
 
                 const int digit = hex_digit(*parser->cursor++);
-
                 if (digit < 0) {
                     free(buffer);
 
@@ -228,10 +233,12 @@ static int parse_string(struct parser* parser, char** out, size_t* out_length) {
 
 static int parse_integer(struct parser* parser, long long* out) {
     const char* start = parser->cursor;
-    int         negative = 0;
+
+    int negative = 0;
 
     if (parser->cursor < parser->end && *parser->cursor == '-') {
         negative = 1;
+
         ++parser->cursor;
     }
 
@@ -250,6 +257,7 @@ static int parse_integer(struct parser* parser, long long* out) {
             return fail_at(parser, "number out of range", start);
 
         value = value * 10 + (*parser->cursor - '0');
+
         ++parser->cursor;
     }
 
@@ -283,14 +291,15 @@ static int parse_object(struct parser* parser, struct pkg_json_value* value) {
 
         const char* key_start = parser->cursor;
 
-        char*  key        = NULL;
+        char* key = NULL;
+
         size_t key_length = 0;
 
         if (parse_string(parser, &key, &key_length) != 0)
             return -1;
 
         for (struct pkg_json_value* existing = value->first; existing != NULL;
-             existing = existing->next) {
+             existing                        = existing->next) {
             if (strcmp(existing->key, key) == 0) {
                 free(key);
 
@@ -324,8 +333,9 @@ static int parse_object(struct parser* parser, struct pkg_json_value* value) {
         else {
             struct pkg_json_value* tail = value->first;
 
-            while (tail->next != NULL)
+            while (tail->next != NULL) {
                 tail = tail->next;
+            }
 
             tail->next = member;
         }
@@ -380,8 +390,9 @@ static int parse_array(struct parser* parser, struct pkg_json_value* value) {
         else {
             struct pkg_json_value* tail = value->first;
 
-            while (tail->next != NULL)
+            while (tail->next != NULL) {
                 tail = tail->next;
+            }
 
             tail->next = element;
         }
@@ -417,7 +428,6 @@ static int parse_value(struct parser* parser, struct pkg_json_value** out) {
         return fail_at(parser, "unexpected end of document", start);
 
     struct pkg_json_value* value = allocate(parser);
-
     if (value == NULL)
         return fail(parser, "out of memory");
 
@@ -470,8 +480,8 @@ static int parse_value(struct parser* parser, struct pkg_json_value** out) {
     }
 }
 
-int pkg_json_parse(const char* text, size_t length, struct pkg_json* document, char* error,
-                   size_t error_size) {
+int pkg_json_parse(const char* text, size_t length, struct pkg_json* document,
+                   char* error, size_t error_size) {
     struct parser parser = {0};
 
     parser.begin      = text;
@@ -522,12 +532,12 @@ void pkg_json_free(struct pkg_json* document) {
 }
 
 const struct pkg_json_value* pkg_json_member(const struct pkg_json_value* object,
-                                             const char* key) {
+                                             const char*                  key) {
     if (object == NULL || object->type != pkg_json_object)
         return NULL;
 
     for (const struct pkg_json_value* member = object->first; member != NULL;
-         member = member->next) {
+         member                              = member->next) {
         if (member->key != NULL && strcmp(member->key, key) == 0)
             return member;
     }
@@ -535,7 +545,8 @@ const struct pkg_json_value* pkg_json_member(const struct pkg_json_value* object
     return NULL;
 }
 
-const struct pkg_json_value* pkg_json_at(const struct pkg_json_value* array, size_t index) {
+const struct pkg_json_value* pkg_json_at(const struct pkg_json_value* array,
+                                         size_t                       index) {
     if (array == NULL || array->type != pkg_json_array)
         return NULL;
 
@@ -543,6 +554,7 @@ const struct pkg_json_value* pkg_json_at(const struct pkg_json_value* array, siz
 
     while (element != NULL && index != 0) {
         element = element->next;
+
         --index;
     }
 
@@ -550,14 +562,16 @@ const struct pkg_json_value* pkg_json_at(const struct pkg_json_value* array, siz
 }
 
 size_t pkg_json_count(const struct pkg_json_value* value) {
-    if (value == NULL || (value->type != pkg_json_array && value->type != pkg_json_object))
+    if (value == NULL ||
+        (value->type != pkg_json_array && value->type != pkg_json_object))
         return 0;
 
     size_t count = 0;
 
     for (const struct pkg_json_value* member = value->first; member != NULL;
-         member = member->next)
+         member                              = member->next) {
         ++count;
+    }
 
     return count;
 }

@@ -20,10 +20,20 @@ static void expect_bad_version(const char* text) {
 
 static void test_valid_versions() {
     const char* valid[] = {
-        "0.0.0",        "1.2.3",          "10.20.30",      "1.0.0-0",
-        "1.0.0-alpha",  "1.0.0-alpha.1",  "1.0.0-alpha.beta", "1.0.0-beta",
-        "1.0.0-beta.2", "1.0.0-beta.11",  "1.0.0-rc.1",    "1.0.0+build.7",
-        "1.0.0-rc.1+build.7", "1.0.0-x-y-z.--",
+        "0.0.0",
+        "1.2.3",
+        "10.20.30",
+        "1.0.0-0",
+        "1.0.0-alpha",
+        "1.0.0-alpha.1",
+        "1.0.0-alpha.beta",
+        "1.0.0-beta",
+        "1.0.0-beta.2",
+        "1.0.0-beta.11",
+        "1.0.0-rc.1",
+        "1.0.0+build.7",
+        "1.0.0-rc.1+build.7",
+        "1.0.0-x-y-z.--",
     };
 
     for (size_t index = 0; index < sizeof valid / sizeof valid[0]; ++index) {
@@ -40,10 +50,9 @@ static void test_valid_versions() {
 
 static void test_invalid_versions() {
     const char* invalid[] = {
-        "",           "1",          "1.0",        "01.0.0",      "1.01.0",
-        "1.0.01",     "1.0.0-",     "1.0.0-01",   "1.0.0-a..b",  "1.0.0-a_b",
-        "1.0.0+",     "1.0.0-a+",   "v1.0.0",     "-1.0.0",      "1.0.0 ",
-        "1.0.0-rc..1", "1.0.0++x",
+        "",       "1",        "1.0",        "01.0.0",      "1.01.0",   "1.0.01",
+        "1.0.0-", "1.0.0-01", "1.0.0-a..b", "1.0.0-a_b",   "1.0.0+",   "1.0.0-a+",
+        "v1.0.0", "-1.0.0",   "1.0.0 ",     "1.0.0-rc..1", "1.0.0++x",
     };
 
     for (size_t index = 0; index < sizeof invalid / sizeof invalid[0]; ++index) {
@@ -60,9 +69,9 @@ static int compare(const char* left, const char* right) {
 
 static void test_order() {
     // The chain from SemVer 2.0.0 section 11.
-    const char* chain[] = {"1.0.0-alpha",  "1.0.0-alpha.1", "1.0.0-alpha.beta",
-                           "1.0.0-beta",   "1.0.0-beta.2",  "1.0.0-beta.11",
-                           "1.0.0-rc.1",   "1.0.0"};
+    const char* chain[] = {"1.0.0-alpha", "1.0.0-alpha.1", "1.0.0-alpha.beta",
+                           "1.0.0-beta",  "1.0.0-beta.2",  "1.0.0-beta.11",
+                           "1.0.0-rc.1",  "1.0.0"};
 
     for (size_t index = 0; index + 1 < sizeof chain / sizeof chain[0]; ++index) {
         const struct pkg_version left  = parse(chain[index]);
@@ -120,8 +129,8 @@ static void test_constraints() {
 
 static void test_invalid_constraints() {
     const char* invalid[] = {
-        "", ",", ">=1.0.0,", ",>=1.0.0", "~1.0.0", "^1.0.0", "1.0", ">=1.0.0,,<2.0.0",
-        "=>1.0.0",
+        "",       ",",   ">=1.0.0,",        ",>=1.0.0", "~1.0.0",
+        "^1.0.0", "1.0", ">=1.0.0,,<2.0.0", "=>1.0.0",
     };
 
     for (size_t index = 0; index < sizeof invalid / sizeof invalid[0]; ++index) {
@@ -134,13 +143,15 @@ static void test_invalid_constraints() {
 static void test_names() {
     const char* valid[] = {"hello", "libfoo-bar", "a", "9lives", "x+1", "a.b_c-d"};
 
-    for (size_t index = 0; index < sizeof valid / sizeof valid[0]; ++index)
+    for (size_t index = 0; index < sizeof valid / sizeof valid[0]; ++index) {
         assert(pkg_valid_name(valid[index]));
+    }
 
     const char* invalid[] = {"", "-x", ".x", "_x", "a b", "a/b", "a\\b", "ä"};
 
-    for (size_t index = 0; index < sizeof invalid / sizeof invalid[0]; ++index)
+    for (size_t index = 0; index < sizeof invalid / sizeof invalid[0]; ++index) {
         assert(!pkg_valid_name(invalid[index]));
+    }
 }
 
 int main() {

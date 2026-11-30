@@ -10,11 +10,13 @@ static int is_space(char value) {
 
 static int parse_range(const char* text, const char* start, const char* end,
                        struct pkg_range* out) {
-    while (start < end && is_space(*start))
+    while (start < end && is_space(*start)) {
         ++start;
+    }
 
-    while (end > start && is_space(end[-1]))
+    while (end > start && is_space(end[-1])) {
         --end;
+    }
 
     if (start == end)
         return pkg_reject("empty range in '%s'", text);
@@ -22,34 +24,39 @@ static int parse_range(const char* text, const char* start, const char* end,
     enum pkg_operator op = pkg_operator_equal;
 
     if (end - start >= 2 && start[0] == '>' && start[1] == '=') {
-        op    = pkg_operator_greater_equal;
+        op = pkg_operator_greater_equal;
         start += 2;
     }
     else if (end - start >= 2 && start[0] == '<' && start[1] == '=') {
-        op    = pkg_operator_less_equal;
+        op = pkg_operator_less_equal;
         start += 2;
     }
     else if (start[0] == '>') {
         op = pkg_operator_greater;
+
         ++start;
     }
     else if (start[0] == '<') {
         op = pkg_operator_less;
+
         ++start;
     }
     else if (start[0] == '=') {
         op = pkg_operator_equal;
+
         ++start;
     }
     else if (start[0] < '0' || start[0] > '9') {
         return pkg_reject("invalid constraint operator in '%s'", text);
     }
 
-    while (start < end && is_space(*start))
+    while (start < end && is_space(*start)) {
         ++start;
+    }
 
-    while (end > start && is_space(end[-1]))
+    while (end > start && is_space(end[-1])) {
         --end;
+    }
 
     char version[PKG_VERSION_TEXT_MAX];
 
@@ -59,6 +66,7 @@ static int parse_range(const char* text, const char* start, const char* end,
         return pkg_reject("invalid constraint: '%s'", text);
 
     memcpy(version, start, length);
+
     version[length] = '\0';
 
     if (!pkg_version_parse(version, &out->version))
@@ -83,7 +91,7 @@ int pkg_constraint_parse(const char* text, struct pkg_constraint* out) {
 
         if (out->count == PKG_CONSTRAINT_MAX_RANGES)
             return pkg_reject("constraint has more than %d ranges: '%s'",
-                            PKG_CONSTRAINT_MAX_RANGES, text);
+                              PKG_CONSTRAINT_MAX_RANGES, text);
 
         if (!parse_range(text, cursor, end, &out->ranges[out->count]))
             return 0;
@@ -109,21 +117,27 @@ int pkg_constraint_satisfied(const struct pkg_constraint* constraint,
         switch (range->op) {
         case pkg_operator_equal:
             satisfied = order == 0;
+
             break;
         case pkg_operator_greater:
             satisfied = order > 0;
+
             break;
         case pkg_operator_greater_equal:
             satisfied = order >= 0;
+
             break;
         case pkg_operator_less:
             satisfied = order < 0;
+
             break;
         case pkg_operator_less_equal:
             satisfied = order <= 0;
+
             break;
         default:
             satisfied = 0;
+
             break;
         }
 

@@ -1,10 +1,10 @@
 #include "cli.h"
 #include "ops.h"
+#include <sys/utsname.h>
 
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
-#include <sys/utsname.h>
 
 static const char* detect_arch(char* buffer, size_t capacity) {
     struct utsname information;
@@ -33,7 +33,6 @@ int main(int argc, char** argv) {
     }
 
     const char* config = command.config;
-
     if (config == NULL)
         config = getenv("PKG_CONFIG");
 
@@ -48,7 +47,8 @@ int main(int argc, char** argv) {
         arch = detect_arch(arch_buffer, sizeof arch_buffer);
 
     struct pkg_context context;
-    char               error[512] = {0};
+
+    char error[512] = {0};
 
     if (pkg_context_open(&context, command.root, config, error, sizeof error) != 0) {
         fprintf(stderr, "pkg: error: %s\n", error);
@@ -61,22 +61,24 @@ int main(int argc, char** argv) {
     int status = 1;
 
     if (strcmp(command.operation, "sync") == 0) {
-        status = pkg_op_sync(&context, command.repo, arch, error, sizeof error) == 0 ? 0 : 1;
+        status =
+            pkg_op_sync(&context, command.repo, arch, error, sizeof error) == 0 ? 0 : 1;
     }
     else if (strcmp(command.operation, "install") == 0) {
         status = pkg_op_install(&context, command.operands[0],
-                                command.operand_count > 1 ? command.operands[1] : NULL, error,
-                                sizeof error) == 0
+                                command.operand_count > 1 ? command.operands[1] : NULL,
+                                error, sizeof error) == 0
                      ? 0
                      : 1;
     }
     else if (strcmp(command.operation, "sync-install") == 0) {
         if (pkg_op_sync(&context, command.repo, arch, error, sizeof error) == 0)
-            status = pkg_op_install(&context, command.operands[0],
-                                    command.operand_count > 1 ? command.operands[1] : NULL,
-                                    error, sizeof error) == 0
-                         ? 0
-                         : 1;
+            status =
+                pkg_op_install(&context, command.operands[0],
+                               command.operand_count > 1 ? command.operands[1] : NULL,
+                               error, sizeof error) == 0
+                    ? 0
+                    : 1;
     }
     else if (strcmp(command.operation, "remove") == 0) {
         status = pkg_op_remove(&context, command.operands[0], command.purge,

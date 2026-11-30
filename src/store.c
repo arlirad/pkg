@@ -1,12 +1,12 @@
 #include "store.h"
 
 #include "pkg.h"
+#include <sys/stat.h>
 
 #include <errno.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
-#include <sys/stat.h>
 #include <unistd.h>
 
 static int fail(char* error, size_t size, const char* text) {
@@ -70,12 +70,10 @@ int pkg_store_mkdirs(const char* path, char* error, size_t error_size) {
 static int copy_file(const char* source, const char* destination, char* error,
                      size_t error_size) {
     FILE* input = fopen(source, "rb");
-
     if (input == NULL)
         return fail(error, error_size, "cannot open the repository file");
 
     FILE* output = fopen(destination, "wb");
-
     if (output == NULL) {
         fclose(input);
 
@@ -111,7 +109,8 @@ static int copy_file(const char* source, const char* destination, char* error,
     return 0;
 }
 
-int pkg_store_open(struct pkg_store* store, const char* root, char* error, size_t error_size) {
+int pkg_store_open(struct pkg_store* store, const char* root, char* error,
+                   size_t error_size) {
     memset(store, 0, sizeof *store);
 
     if (root == NULL || root[0] == '\0')
@@ -180,7 +179,6 @@ void pkg_store_archive_url(const char* index_url, const char* name, const char* 
     snprintf(directory, sizeof directory, "%s", index_url);
 
     char* slash = strrchr(directory, '/');
-
     if (slash != NULL)
         *slash = '\0';
 

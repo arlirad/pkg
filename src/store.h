@@ -10,7 +10,8 @@ struct pkg_store {
 };
 
 /// Prepare `<root>/.pkg` (state, cache, tmp) and record the canonical root.
-int pkg_store_open(struct pkg_store* store, const char* root, char* error, size_t error_size);
+int pkg_store_open(struct pkg_store* store, const char* root, char* error,
+                   size_t error_size);
 
 /// Join the package root with a normalized relative path.
 void pkg_store_path(const struct pkg_store* store, const char* relative, char* out,

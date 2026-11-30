@@ -15,7 +15,7 @@ enum pkg_operator {
 };
 
 struct pkg_range {
-    enum pkg_operator   op;
+    enum pkg_operator  op;
     struct pkg_version version;
 };
 

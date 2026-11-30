@@ -3,7 +3,7 @@
 
 if(ASTIA_BUILD_TESTS)
     find_package(Python3 COMPONENTS Interpreter REQUIRED)
-    find_package(CURL REQUIRED)
+    find_package(CURL QUIET)
     enable_language(C)
 
     # The prototype's Python driver consumes this helper through
@@ -48,21 +48,28 @@ if(ASTIA_BUILD_TESTS)
     target_include_directories(pkg_cli_parser PRIVATE src)
     astia_apply_host_sanitizers(pkg_cli_parser)
 
-    # The native implementation, built for the host so the existing suite can
-    # exercise it before it ships inside the image.
-    add_executable(pkg_host ${PKG_BINARY_SOURCES} ${PKG_CORE_SOURCES})
-    target_include_directories(pkg_host PRIVATE src)
-    target_link_libraries(pkg_host PRIVATE CURL::libcurl)
-    astia_apply_host_sanitizers(pkg_host)
+    # The native implementation, built for the host so the suites can exercise
+    # it before it ships inside the image.  Requires a host libcurl; without
+    # one the core tests still run and the binary is simply skipped.
+    if(CURL_FOUND)
+        add_executable(pkg_host ${PKG_BINARY_SOURCES} ${PKG_CORE_SOURCES})
+        target_include_directories(pkg_host PRIVATE src)
+        target_link_libraries(pkg_host PRIVATE CURL::libcurl)
+        astia_apply_host_sanitizers(pkg_host)
+    else()
+        message(STATUS "pkg: host libcurl not found; pkg_host and its e2e test are skipped")
+    endif()
 
-    add_test(NAME pkg_native_e2e
-            COMMAND ${CMAKE_COMMAND} -E env
-                    PKG_BINARY=$<TARGET_FILE:pkg_host>
-                    ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/tests/e2e_native.py)
-    set_tests_properties(pkg_native_e2e PROPERTIES
-            LABELS "pkg;host;deterministic"
-            TIMEOUT 120)
-    astia_add_test_label(pkg_native_e2e "sanitizer-host")
+    if(CURL_FOUND)
+        add_test(NAME pkg_native_e2e
+                COMMAND ${CMAKE_COMMAND} -E env
+                        PKG_BINARY=$<TARGET_FILE:pkg_host>
+                        ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/tests/e2e_native.py)
+        set_tests_properties(pkg_native_e2e PROPERTIES
+                LABELS "pkg;host;deterministic"
+                TIMEOUT 120)
+        astia_add_test_label(pkg_native_e2e "sanitizer-host")
+    endif()
 
     add_test(NAME pkg_host_tests
             COMMAND ${CMAKE_COMMAND} -E env

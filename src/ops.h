@@ -16,12 +16,12 @@ struct pkg_context {
     char              index_url[PKG_STORE_PATH_MAX];
 };
 
-int pkg_context_open(struct pkg_context* context, const char* root, const char* config_path,
-                     char* error, size_t error_size);
+int  pkg_context_open(struct pkg_context* context, const char* root,
+                      const char* config_path, char* error, size_t error_size);
 void pkg_context_close(struct pkg_context* context);
 
-int pkg_op_sync(struct pkg_context* context, const char* repo, const char* arch, char* error,
-                size_t error_size);
+int pkg_op_sync(struct pkg_context* context, const char* repo, const char* arch,
+                char* error, size_t error_size);
 int pkg_op_install(struct pkg_context* context, const char* name, const char* version,
                    char* error, size_t error_size);
 int pkg_op_remove(struct pkg_context* context, const char* name, int purge, int keep_deps,
