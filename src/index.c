@@ -62,7 +62,8 @@ static int parse_dependencies(const struct pkg_json_value* list,
         if (copy_text(dependency.name, sizeof dependency.name, name) != 0)
             return fail(error, error_size, "dependency name is too long");
 
-        if (text != NULL) {
+        // An empty constraint means "any version", same as omitting it.
+        if (text != NULL && text[0] != '\0') {
             struct pkg_constraint parsed;
 
             if (!pkg_constraint_parse(text, &parsed))

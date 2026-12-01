@@ -104,7 +104,8 @@ static int parse_dependencies(const struct pkg_json_value* list,
 
             struct pkg_constraint parsed;
 
-            if (!pkg_constraint_parse(text, &parsed))
+            // An empty constraint means "any version", same as omitting it.
+            if (text[0] != '\0' && !pkg_constraint_parse(text, &parsed))
                 return fail(error, error_size, "invalid dependency constraint");
 
             if (copy_text(dependency.constraint, sizeof dependency.constraint, text) != 0)

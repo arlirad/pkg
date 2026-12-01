@@ -244,6 +244,14 @@ static int load_index(struct pkg_context* context, char* error, size_t error_siz
         free(text);
     }
 
+    // The cached index is authoritative for the root's architecture and
+    // repository, so a root that only ever installed keeps reporting them.
+    if (context->state.arch[0] == '\0' && context->index.arch[0] != '\0')
+        copy_text(context->state.arch, sizeof context->state.arch, context->index.arch);
+
+    if (context->state.repo[0] == '\0' && context->index_url[0] != '\0')
+        copy_text(context->state.repo, sizeof context->state.repo, context->index_url);
+
     context->have_index = 1;
 
     return 0;

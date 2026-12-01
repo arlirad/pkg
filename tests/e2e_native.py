@@ -132,6 +132,10 @@ def main():
                                     ("etc/hello.conf", b"mode=fast\n")],
                                    dependencies=[("libgreet", ">=1.0.0")],
                                    config=("etc/hello.conf",))))
+    packages.append(("unconstrained", "1.0.0",
+                     build_package(repo, "unconstrained", "1.0.0",
+                                   [("share/unconstrained.txt", b"any\n")],
+                                   dependencies=[("libgreet", "")])))
     write_index(repo, packages)
 
     # no cached index yet
@@ -144,6 +148,16 @@ def main():
     result = run(root, "-i", "hello")
     check(result.returncode == 0, f"install failed: {result.stderr}")
     check(os.path.exists(os.path.join(root, "bin/hello")), "bin/hello missing")
+
+    # A dependency written with an empty constraint means "any version"; the
+    # cached index round-trips that spelling.
+    result = run(root, "-i", "unconstrained")
+    check(result.returncode == 0, f"install with an empty constraint failed: {result.stderr}")
+    check(os.path.exists(os.path.join(root, "share/unconstrained.txt")),
+          "unconstrained dependency install missing a file")
+
+    result = run(root, "-r", "unconstrained")
+    check(result.returncode == 0, f"remove of the probe package failed: {result.stderr}")
     check(os.path.exists(os.path.join(root, "usr/lib/greet.txt")), "dependency missing")
     check(os.path.exists(os.path.join(root, "etc/hello.conf")), "config missing")
 
