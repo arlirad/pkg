@@ -228,12 +228,17 @@ static int load_index(struct pkg_context* context, char* error, size_t error_siz
 
     index_repo_path(context, repo_path, sizeof repo_path);
 
-    if (read_text(repo_path, &text, &length, PKG_REPO_MAX, error, error_size) == 0) {
-        while (length > 0 && (text[length - 1] == '\n' || text[length - 1] == '\r')) {
-            --length;
+    if (read_text(repo_path, &text, &length, PKG_CONFIG_MAX_REPOS * PKG_URL_MAX, error,
+                  error_size) == 0) {
+        // One index URL per synced repository; the first one is the fallback
+        // for entries that carry no provenance.
+        size_t end = 0;
+
+        while (end < length && text[end] != '\n' && text[end] != '\r') {
+            ++end;
         }
 
-        text[length] = '\0';
+        text[end] = '\0';
 
         copy_text(context->index_url, sizeof context->index_url, text);
         free(text);
@@ -270,20 +275,65 @@ void pkg_context_close(struct pkg_context* context) {
     pkg_index_free(&context->index);
 }
 
-int pkg_op_sync(struct pkg_context* context, const char* repo, const char* arch,
-                char* error, size_t error_size) {
-    const char* selected = pkg_config_repo(&context->config, repo);
+/// Move the versions of `source` that `target` does not have yet.  Package
+/// names and version strings are the merge keys: the first repository in the
+/// configuration wins, so later duplicates are dropped.
+static int merge_index(struct pkg_index* target, struct pkg_index* source, char* error,
+                       size_t error_size) {
+    for (size_t index = 0; index < source->package_count; ++index) {
+        struct pkg_index_package* incoming = &source->packages[index];
+        struct pkg_index_package* present  = NULL;
 
-    if (selected == NULL || selected[0] == '\0')
-        return fail(error, error_size,
-                    "no repository: pass --repo or configure /etc/pkg.yaml");
+        for (size_t position = 0; position < target->package_count; ++position) {
+            if (strcmp(target->packages[position].name, incoming->name) == 0)
+                present = &target->packages[position];
+        }
 
-    if (arch == NULL || arch[0] == '\0')
-        return fail(error, error_size, "no target architecture");
+        if (present == NULL) {
+            struct pkg_index_package* grown =
+                realloc(target->packages, (target->package_count + 1) * sizeof *grown);
+            if (grown == NULL)
+                return fail(error, error_size, "out of memory");
 
+            target->packages                          = grown;
+            target->packages[target->package_count++] = *incoming;
+
+            // Ownership of the versions moved into the target.
+            incoming->versions      = NULL;
+            incoming->version_count = 0;
+
+            continue;
+        }
+
+        for (size_t version = 0; version < incoming->version_count; ++version) {
+            struct pkg_index_version* candidate = &incoming->versions[version];
+
+            if (pkg_index_find_version(present, candidate->version) != NULL)
+                continue;
+
+            struct pkg_index_version* grown =
+                realloc(present->versions, (present->version_count + 1) * sizeof *grown);
+            if (grown == NULL)
+                return fail(error, error_size, "out of memory");
+
+            present->versions                           = grown;
+            present->versions[present->version_count++] = *candidate;
+
+            candidate->dependencies     = NULL;
+            candidate->dependency_count = 0;
+        }
+    }
+
+    return 0;
+}
+
+/// Fetch one repository index, stamp every version with the index it came
+/// from, and merge it into `merged`.
+static int sync_one(struct pkg_context* context, const char* repository, const char* arch,
+                    struct pkg_index* merged, char* error, size_t error_size) {
     char url[PKG_STORE_PATH_MAX];
 
-    pkg_store_index_url(selected, arch, url, sizeof url);
+    pkg_store_index_url(repository, arch, url, sizeof url);
 
     char temporary[PKG_STORE_PATH_MAX];
 
@@ -313,57 +363,161 @@ int pkg_op_sync(struct pkg_context* context, const char* repo, const char* arch,
     }
 
     free(text);
+    remove(temporary);
 
     if (strcmp(parsed.arch, arch) != 0) {
         pkg_index_free(&parsed);
-        remove(temporary);
 
         return fail(error, error_size, "index is for %s, not %s", parsed.arch, arch);
+    }
+
+    for (size_t package = 0; package < parsed.package_count; ++package) {
+        for (size_t version = 0; version < parsed.packages[package].version_count;
+             ++version) {
+            copy_text(parsed.packages[package].versions[version].index_url,
+                      sizeof parsed.packages[package].versions[version].index_url, url);
+        }
+    }
+
+    const size_t count = parsed.package_count;
+
+    if (merge_index(merged, &parsed, error, error_size) != 0) {
+        pkg_index_free(&parsed);
+
+        return -1;
+    }
+
+    pkg_index_free(&parsed);
+
+    printf("synced %s (%zu package(s))\n", url, count);
+
+    return 0;
+}
+
+/// Write the repository list the cache came from, one index URL per line.
+static int record_repositories(const struct pkg_context* context, const char* const* urls,
+                               size_t count, char* error, size_t error_size) {
+    char path[PKG_STORE_PATH_MAX];
+
+    index_repo_path(context, path, sizeof path);
+
+    char record[PKG_CONFIG_MAX_REPOS * PKG_URL_MAX];
+
+    size_t used = 0;
+
+    for (size_t index = 0; index < count; ++index) {
+        const int written =
+            snprintf(record + used, sizeof record - used, "%s\n", urls[index]);
+
+        if (written < 0 || (size_t) written >= sizeof record - used)
+            return fail(error, error_size, "too many repositories");
+
+        used += (size_t) written;
+    }
+
+    return write_text(path, record, used, error, error_size);
+}
+
+int pkg_op_sync(struct pkg_context* context, const char* repo, const char* arch,
+                char* error, size_t error_size) {
+    if (arch == NULL || arch[0] == '\0')
+        return fail(error, error_size, "no target architecture");
+
+    // Explicitly named repository (URL, directory or configured name) wins;
+    // otherwise every configured repository is synced.
+    const char* selected[PKG_CONFIG_MAX_REPOS];
+
+    size_t count = 0;
+
+    if (repo != NULL) {
+        const char* resolved = pkg_config_repo(&context->config, repo);
+
+        if (resolved == NULL || resolved[0] == '\0')
+            return fail(error, error_size,
+                        "no repository: pass --repo or configure "
+                        "/etc/pkg.yaml");
+
+        selected[count++] = resolved;
+    }
+    else {
+        for (size_t index = 0; index < context->config.repo_count; ++index) {
+            if (context->config.repos[index].url[0] != '\0')
+                selected[count++] = context->config.repos[index].url;
+        }
+
+        if (count == 0)
+            return fail(error, error_size,
+                        "no repository: pass --repo or configure "
+                        "/etc/pkg.yaml");
+    }
+
+    char index_urls[PKG_CONFIG_MAX_REPOS][PKG_STORE_PATH_MAX];
+
+    struct pkg_index merged = {0};
+
+    merged.schema = 2;
+
+    copy_text(merged.arch, sizeof merged.arch, arch);
+
+    for (size_t index = 0; index < count; ++index) {
+        pkg_store_index_url(selected[index], arch, index_urls[index],
+                            sizeof index_urls[index]);
+
+        if (sync_one(context, selected[index], arch, &merged, error, error_size) != 0) {
+            pkg_index_free(&merged);
+
+            return -1;
+        }
+    }
+
+    const char* urls[PKG_CONFIG_MAX_REPOS];
+
+    for (size_t index = 0; index < count; ++index) {
+        urls[index] = index_urls[index];
     }
 
     char cache[PKG_STORE_PATH_MAX];
 
     index_cache_path(context, cache, sizeof cache);
 
+    char temporary[PKG_STORE_PATH_MAX];
+
+    pkg_store_path(&context->store, ".pkg/tmp/index.json.new", temporary,
+                   sizeof temporary);
+
+    if (pkg_index_write(&merged, temporary, error, error_size) != 0) {
+        pkg_index_free(&merged);
+
+        return -1;
+    }
+
     if (rename(temporary, cache) != 0) {
-        pkg_index_free(&parsed);
+        pkg_index_free(&merged);
         remove(temporary);
 
         return fail(error, error_size, "cannot install the cached index");
     }
 
-    char repo_path[PKG_STORE_PATH_MAX];
-
-    index_repo_path(context, repo_path, sizeof repo_path);
-
-    char record[PKG_REPO_MAX + 2];
-
-    const int written = snprintf(record, sizeof record, "%s\n", url);
-
-    if (written < 0 || (size_t) written >= sizeof record ||
-        write_text(repo_path, record, strlen(record), error, error_size) != 0) {
-        pkg_index_free(&parsed);
+    if (record_repositories(context, urls, count, error, error_size) != 0) {
+        pkg_index_free(&merged);
 
         return -1;
     }
 
     pkg_index_free(&context->index);
 
-    context->index      = parsed;
+    context->index      = merged;
     context->have_index = 1;
 
-    copy_text(context->index_url, sizeof context->index_url, url);
+    copy_text(context->index_url, sizeof context->index_url, index_urls[0]);
 
-    if (context->state.arch[0] == '\0') {
+    if (context->state.arch[0] == '\0')
         copy_text(context->state.arch, sizeof context->state.arch, arch);
-        copy_text(context->state.repo, sizeof context->state.repo, url);
-    }
-    else if (strcmp(context->state.arch, arch) != 0) {
+    else if (strcmp(context->state.arch, arch) != 0)
         return fail(error, error_size, "root is for %s, not %s", context->state.arch,
                     arch);
-    }
 
-    printf("synced %s (%zu package(s))\n", url, parsed.package_count);
+    copy_text(context->state.repo, sizeof context->state.repo, index_urls[0]);
 
     return 0;
 }
@@ -771,8 +925,11 @@ static int install_one(struct pkg_context* context, const struct plan_entry* ent
                        int explicit, char* error, size_t error_size) {
     char archive_url[PKG_STORE_PATH_MAX];
 
-    pkg_store_archive_url(context->index_url, entry->package->name,
-                          entry->version->version, archive_url, sizeof archive_url);
+    const char* source = entry->version->index_url[0] != '\0' ? entry->version->index_url
+                                                              : context->index_url;
+
+    pkg_store_archive_url(source, entry->package->name, entry->version->version,
+                          archive_url, sizeof archive_url);
 
     struct transaction transaction = {0};
 

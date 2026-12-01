@@ -121,6 +121,25 @@ installed package requires them, unless `--keep-deps` is used.
 
 `--purge` also removes configuration files; without it they are kept.
 
+## Repositories
+
+`/etc/pkg.yaml` lists repositories in priority order:
+
+```yaml
+repos:
+  - name: core-github
+    url: https://raw.githubusercontent.com/arlirad/astia-packages/refs/heads/main/
+  - name: local
+    url: /srv/packages
+```
+
+`pkg -s` syncs every entry, or only the one named by `--repo`; `--repo` also
+accepts a URL or a directory.  The indexes are merged into
+`<root>/.pkg/index.json`, keeping the repository order as the tie-break: when
+two repositories publish the same package version, the earlier entry wins.
+Each cached version records the index it came from, so its archive is
+downloaded from the repository that published the entry.
+
 ## Limits
 
 | Limit | Value |

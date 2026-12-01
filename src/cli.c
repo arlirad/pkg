@@ -12,8 +12,7 @@ static const char usage_text[] =
     "usage: pkg [OPTIONS] OPERATION [--] [OPERAND...]\n"
     "\n"
     "Operations:\n"
-    "  sync                     validate and cache the repository index (requires "
-    "--repo)\n"
+    "  sync                     sync every configured repository\n"
     "  install NAME [VERSION]   install a package\n"
     "  remove NAME              remove an installed package\n"
     "  list                     list installed packages\n"
@@ -24,7 +23,8 @@ static const char usage_text[] =
     "\n"
     "Options:\n"
     "  --root DIR               package root (default: build/tmp/pkg-root)\n"
-    "  --repo URL|DIR           repository index (required by sync)\n"
+    "  --repo URL|DIR           repository (default: the first /etc/pkg.yaml "
+    "entry)\n"
     "  --arch ARCH              target CPU architecture\n"
     "  --help                   print this help\n"
     "\n"
@@ -367,14 +367,6 @@ int pkg_parse_cli(int argc, char** argv, struct pkg_command* out) {
         free(operands);
 
         return 1;
-    }
-
-    if ((strcmp(operation, "sync") == 0 || strcmp(operation, "sync-install") == 0 ||
-         strcmp(operation, "sync-upgrade") == 0) &&
-        repo == NULL) {
-        free(operands);
-
-        return pkg_fail("%s requires --repo", operation);
     }
 
     out->operation     = operation;

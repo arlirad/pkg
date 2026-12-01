@@ -252,6 +252,19 @@ int pkg_index_parse(const char* text, size_t length, struct pkg_index* out, char
 
             record.size = (unsigned long long) size->integer;
 
+            // Cache-only provenance; a published index may carry it, but the
+            // sync overwrites it with the index it actually came from.
+            const char* source = pkg_json_as_string(pkg_json_member(version, "index"));
+
+            if (source != NULL &&
+                copy_text(record.index_url, sizeof record.index_url, source) != 0) {
+                free(record.dependencies);
+                pkg_json_free(&document);
+                pkg_index_free(out);
+
+                return fail(error, error_size, "version index url is too long");
+            }
+
             if (parse_dependencies(pkg_json_member(version, "dependencies"), &record,
                                    error, error_size) != 0) {
                 free(record.dependencies);
@@ -290,6 +303,142 @@ int pkg_index_parse(const char* text, size_t length, struct pkg_index* out, char
     }
 
     pkg_json_free(&document);
+
+    return 0;
+}
+
+static int write_escaped(FILE* file, const char* text) {
+    for (const unsigned char* at = (const unsigned char*) text; *at != '\0'; ++at) {
+        switch (*at) {
+        case '"':
+            fputs("\\\"", file);
+
+            break;
+        case '\\':
+            fputs("\\\\", file);
+
+            break;
+        case '\n':
+            fputs("\\n", file);
+
+            break;
+        case '\r':
+            fputs("\\r", file);
+
+            break;
+        case '\t':
+            fputs("\\t", file);
+
+            break;
+        default:
+            if (*at < 0x20)
+                fprintf(file, "\\u%04x", *at);
+            else
+                fputc(*at, file);
+
+            break;
+        }
+
+        if (ferror(file))
+            return -1;
+    }
+
+    return 0;
+}
+
+int pkg_index_write(const struct pkg_index* index, const char* path, char* error,
+                    size_t error_size) {
+    FILE* file = fopen(path, "wb");
+    if (file == NULL)
+        return fail(error, error_size, "cannot write the cached index");
+
+    int failed = 0;
+
+    fputs("{\n  \"schema\": 2,\n  \"arch\": \"", file);
+
+    failed = write_escaped(file, index->arch) != 0;
+
+    fputs("\",\n  \"packages\": {", file);
+
+    for (size_t package_index = 0; !failed && package_index < index->package_count;
+         ++package_index) {
+        const struct pkg_index_package* package = &index->packages[package_index];
+
+        fputs(package_index == 0 ? "\n" : ",\n", file);
+        fputs("    \"", file);
+
+        failed = write_escaped(file, package->name) != 0;
+
+        fputs("\": {\n      \"versions\": {", file);
+
+        for (size_t version_index = 0; !failed && version_index < package->version_count;
+             ++version_index) {
+            const struct pkg_index_version* version = &package->versions[version_index];
+
+            fputs(version_index == 0 ? "\n" : ",\n", file);
+            fputs("        \"", file);
+
+            failed = write_escaped(file, version->version) != 0;
+
+            fputs("\": {\n          \"compression\": \"", file);
+
+            failed = failed || write_escaped(file, version->compression) != 0;
+
+            fputs("\",\n          \"sha256\": \"", file);
+
+            failed = failed || write_escaped(file, version->sha256) != 0;
+
+            fprintf(file, "\",\n          \"size\": %llu,\n          \"index\": \"",
+                    version->size);
+
+            failed = failed || write_escaped(file, version->index_url) != 0;
+
+            fputs("\",\n          \"dependencies\": [", file);
+
+            for (size_t dependency = 0; !failed && dependency < version->dependency_count;
+                 ++dependency) {
+                fputs(dependency == 0 ? "\n" : ",\n", file);
+                fputs("            {\"name\": \"", file);
+
+                failed = write_escaped(file, version->dependencies[dependency].name) != 0;
+
+                fputs("\", \"constraint\": \"", file);
+
+                failed = failed ||
+                         write_escaped(file,
+                                       version->dependencies[dependency].constraint) != 0;
+
+                fputs("\"}", file);
+            }
+
+            if (!failed && version->dependency_count != 0)
+                fputs("\n          ", file);
+
+            fputs("]\n        }", file);
+        }
+
+        if (!failed && package->version_count != 0)
+            fputs("\n      ", file);
+
+        fputs("}\n    }", file);
+    }
+
+    if (!failed && index->package_count != 0)
+        fputs("\n  ", file);
+
+    fputs("}\n}\n", file);
+
+    if (ferror(file))
+        failed = 1;
+
+    if (fclose(file) != 0)
+        failed = 1;
+
+    if (failed) {
+        remove(path);
+
+        return fail(error, error_size, "cannot write the cached index");
+    }
 
     return 0;
 }
