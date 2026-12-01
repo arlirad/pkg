@@ -22,7 +22,7 @@ static const char usage_text[] =
     "                           with install and upgrade\n"
     "\n"
     "Options:\n"
-    "  --root DIR               package root (default: build/tmp/pkg-root)\n"
+    "  --root DIR               package root (default: /)\n"
     "  --repo URL|DIR           repository (default: the first /etc/pkg.yaml "
     "entry)\n"
     "  --arch ARCH              target CPU architecture\n"
@@ -140,6 +140,11 @@ static int validate_operands(const char* operation, int count, char* const* oper
 }
 
 static char* default_root(void) {
+#ifdef PKG_DEFAULT_ROOT
+    // The image build installs into the system root; a host build keeps the
+    // working-directory sandbox so running it can never touch the host.
+    return strdup(PKG_DEFAULT_ROOT);
+#else
     char directory[4096];
 
     if (getcwd(directory, sizeof directory) == NULL)
@@ -156,6 +161,7 @@ static char* default_root(void) {
     memcpy(value + length, "/build/tmp/pkg-root", sizeof "/build/tmp/pkg-root");
 
     return value;
+#endif
 }
 
 void pkg_command_free(struct pkg_command* command) {
