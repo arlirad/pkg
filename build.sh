@@ -42,6 +42,7 @@ for source in "$root"/pkg/src/*.c; do
     fi
 
     "$clang" --target="$target" -ffreestanding -fno-builtin -fPIE \
+        -DPKG_DEFAULT_ROOT='"/"' \
         -fno-stack-protector -fno-asynchronous-unwind-tables -mno-red-zone \
         -ftls-model=initial-exec -nostdinc -isystem "$resource_dir/include" \
         -isystem "$sysroot/include" -I"$root/pkg/src" \
