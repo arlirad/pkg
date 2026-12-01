@@ -6,12 +6,12 @@
 # DT_NEEDED name as /lib/<name>.
 set -eu
 
-root=$(CDPATH= cd -- "$(dirname -- "$0")/.." && pwd)
+root=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)
 sysroot=${ASTIA_SYSROOT:-/tmp/astia-zsh-build/sysroot}
 crt0=${ASTIA_CRT0:-/tmp/astia-zsh-build/astia/image/crt0.o}
 clang=${CLANG:-clang}
 target=x86_64-unknown-elf
-out=${PKG_BUILD:-$root/build/pkg}
+out=${PKG_BUILD:-$root/build}
 jobs=${JOBS:-$(getconf _NPROCESSORS_ONLN 2>/dev/null || echo 1)}
 
 if [ ! -f "$sysroot/lib/libastia_libc.a" ]; then
@@ -33,7 +33,7 @@ builtins=$resource_dir/lib/linux/libclang_rt.builtins-x86_64.a
 mkdir -p "$out/obj" "$out/bin"
 
 objects=
-for source in "$root"/pkg/src/*.c; do
+for source in "$root"/src/*.c; do
     name=$(basename "$source" .c)
 
     # The helper has its own main(); the image ships only pkg.
@@ -45,7 +45,7 @@ for source in "$root"/pkg/src/*.c; do
         -DPKG_DEFAULT_ROOT='"/"' \
         -fno-stack-protector -fno-asynchronous-unwind-tables -mno-red-zone \
         -ftls-model=initial-exec -nostdinc -isystem "$resource_dir/include" \
-        -isystem "$sysroot/include" -I"$root/pkg/src" \
+        -isystem "$sysroot/include" -I"$root/src" \
         -Wall -Wextra -Werror -c "$source" -o "$out/obj/$name.o"
 
     objects="$objects $out/obj/$name.o"
