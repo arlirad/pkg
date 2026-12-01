@@ -6,83 +6,168 @@
 #include <stdlib.h>
 #include <string.h>
 
-static FILE* seed(const unsigned char* data, size_t length) {
-    FILE* file = tmpfile();
+struct recorded {
+    char               path[PKG_TAR_PATH_MAX];
+    enum pkg_tar_type  type;
+    unsigned           mode;
+    unsigned long long size;
+    unsigned char      data[256];
+    size_t             data_size;
+    int                ended;
+};
 
-    assert(file != NULL);
-    assert(fwrite(data, 1, length, file) == length);
-    rewind(file);
+struct harness {
+    struct recorded items[16];
+    size_t          count;
+    size_t          current;
+    int             in_entry;
+    int             overrun;
+};
 
-    return file;
+static int harness_entry(void* context, const struct pkg_tar_entry* entry) {
+    struct harness* harness = context;
+
+    if (harness->in_entry || harness->count == 16) {
+        harness->overrun = 1;
+
+        return -1;
+    }
+
+    struct recorded* item = &harness->items[harness->count++];
+
+    memset(item, 0, sizeof *item);
+
+    snprintf(item->path, sizeof item->path, "%s", entry->path);
+
+    item->type        = entry->type;
+    item->mode        = entry->mode;
+    item->size        = entry->size;
+    harness->in_entry = 1;
+
+    return 0;
 }
 
-static void expect_entry(struct pkg_tar* tar, const char* path, enum pkg_tar_type type,
-                         unsigned mode, unsigned long long size, const char* label) {
-    struct pkg_tar_entry entry;
+static int harness_data(void* context, const void* bytes, size_t length) {
+    struct harness* harness = context;
 
+    if (!harness->in_entry || harness->count == 0) {
+        harness->overrun = 1;
+
+        return -1;
+    }
+
+    struct recorded* item = &harness->items[harness->count - 1];
+
+    if (length > sizeof item->data - item->data_size) {
+        harness->overrun = 1;
+
+        return -1;
+    }
+
+    memcpy(item->data + item->data_size, bytes, length);
+
+    item->data_size += length;
+
+    return 0;
+}
+
+static int harness_end(void* context) {
+    struct harness* harness = context;
+
+    if (!harness->in_entry) {
+        harness->overrun = 1;
+
+        return -1;
+    }
+
+    harness->items[harness->count - 1].ended = 1;
+    harness->in_entry                        = 0;
+
+    return 0;
+}
+
+/// Parse `data` in `chunk`-sized pieces (so header and payload boundaries land
+/// in the middle of a feed) and require a clean end.
+static void parse(const unsigned char* data, size_t length, size_t chunk,
+                  struct harness* harness) {
     char error[256] = {0};
 
-    const int status = pkg_tar_next(tar, &entry, error, sizeof error);
+    struct pkg_tar tar;
 
-    if (status != 1) {
-        fprintf(stderr, "%s: expected entry, got %d (%s)\n", label, status, error);
+    const struct pkg_tar_sink sink = {
+        .context = harness,
+        .entry   = harness_entry,
+        .data    = harness_data,
+        .end     = harness_end,
+    };
+
+    pkg_tar_init(&tar, &sink);
+
+    for (size_t offset = 0; offset < length; offset += chunk) {
+        const size_t piece = length - offset < chunk ? length - offset : chunk;
+
+        if (pkg_tar_feed(&tar, data + offset, piece, error, sizeof error) != 0) {
+            fprintf(stderr, "feed failed at %zu: %s\n", offset, error);
+
+            abort();
+        }
+    }
+
+    if (pkg_tar_finish(&tar, error, sizeof error) != 0) {
+        fprintf(stderr, "finish failed: %s\n", error);
 
         abort();
     }
 
-    if (strcmp(entry.path, path) != 0 || entry.type != type || entry.mode != mode ||
-        entry.size != size) {
-        fprintf(stderr, "%s: unexpected entry %s type=%d mode=%o size=%llu\n", label,
-                entry.path, (int) entry.type, entry.mode, entry.size);
+    assert(harness->overrun == 0);
+}
+
+static void expect_entry(const struct harness* harness, size_t index, const char* path,
+                         enum pkg_tar_type type, unsigned mode, unsigned long long size,
+                         const char* label) {
+    const struct recorded* item = &harness->items[index];
+
+    if (strcmp(item->path, path) != 0 || item->type != type || item->mode != mode ||
+        item->size != size || !item->ended) {
+        fprintf(stderr, "%s: unexpected entry %s type=%d mode=%o size=%llu ended=%d\n",
+                label, item->path, (int) item->type, item->mode, item->size, item->ended);
 
         abort();
     }
 }
 
-static void expect_data(struct pkg_tar* tar, const void* data, size_t length,
-                        const char* label) {
-    unsigned char buffer[256];
+static void expect_data(const struct harness* harness, size_t index, const void* data,
+                        size_t length, const char* label) {
+    const struct recorded* item = &harness->items[index];
 
-    assert(length <= sizeof buffer);
-
-    const size_t got = pkg_tar_read(tar, buffer, sizeof buffer);
-
-    if (got != length || memcmp(buffer, data, length) != 0) {
-        fprintf(stderr, "%s: data mismatch (%zu bytes)\n", label, got);
+    if (item->data_size != length || memcmp(item->data, data, length) != 0) {
+        fprintf(stderr, "%s: data mismatch (%zu bytes)\n", label, item->data_size);
 
         abort();
     }
 }
 
 static void test_ustar() {
-    FILE* file = seed(blob_ustar, blob_ustar_size);
+    struct harness harness = {0};
 
-    struct pkg_tar tar = {0};
+    parse(blob_ustar, blob_ustar_size, 97, &harness);
 
-    tar.file = file;
+    assert(harness.count == 3);
 
-    expect_entry(&tar, "bin/hello", pkg_tar_file, 0755, 18, "hello");
-    expect_data(&tar, "#!/bin/sh\necho hi\n", 18, "hello");
+    expect_entry(&harness, 0, "bin/hello", pkg_tar_file, 0755, 18, "hello");
+    expect_data(&harness, 0, "#!/bin/sh\necho hi\n", 18, "hello");
 
-    expect_entry(&tar, "share/hello", pkg_tar_dir, 0755, 0, "dir");
-    expect_entry(&tar, "etc/hello.conf", pkg_tar_file, 0644, 7, "conf");
-    expect_data(&tar, "conf=1\n", 7, "conf");
+    expect_entry(&harness, 1, "share/hello", pkg_tar_dir, 0755, 0, "dir");
+    expect_data(&harness, 1, "", 0, "dir");
 
-    struct pkg_tar_entry entry;
-
-    char error[256] = {0};
-
-    assert(pkg_tar_next(&tar, &entry, error, sizeof error) == 0);
-
-    fclose(file);
+    expect_entry(&harness, 2, "etc/hello.conf", pkg_tar_file, 0644, 7, "conf");
+    expect_data(&harness, 2, "conf=1\n", 7, "conf");
 }
 
 static void test_pax_long_path() {
-    FILE* file = seed(blob_pax, blob_pax_size);
+    struct harness harness = {0};
 
-    struct pkg_tar tar = {0};
-
-    tar.file = file;
+    parse(blob_pax, blob_pax_size, 512, &harness);
 
     char   expected[256] = {0};
     size_t used          = 0;
@@ -96,33 +181,30 @@ static void test_pax_long_path() {
 
     snprintf(expected + used, sizeof expected - used, "/payload.txt");
 
-    expect_entry(&tar, expected, pkg_tar_file, 0644, 4, "pax");
-    expect_data(&tar, "data", 4, "pax");
+    assert(harness.count == 1);
 
-    struct pkg_tar_entry entry;
-
-    char error[256] = {0};
-
-    assert(pkg_tar_next(&tar, &entry, error, sizeof error) == 0);
-
-    fclose(file);
+    expect_entry(&harness, 0, expected, pkg_tar_file, 0644, 4, "pax");
+    expect_data(&harness, 0, "data", 4, "pax");
 }
 
 static void expect_rejected(const unsigned char* data, size_t length, const char* label) {
-    FILE* file = seed(data, length);
-
-    struct pkg_tar       tar = {0};
-    struct pkg_tar_entry entry;
-
     char error[256] = {0};
 
-    tar.file = file;
+    struct harness harness = {0};
+    struct pkg_tar tar;
 
-    int status = 1;
+    const struct pkg_tar_sink sink = {
+        .context = &harness,
+        .entry   = harness_entry,
+        .data    = harness_data,
+        .end     = harness_end,
+    };
 
-    while (status == 1) {
-        status = pkg_tar_next(&tar, &entry, error, sizeof error);
-    }
+    pkg_tar_init(&tar, &sink);
+
+    int status = pkg_tar_feed(&tar, data, length, error, sizeof error);
+    if (status == 0)
+        status = pkg_tar_finish(&tar, error, sizeof error);
 
     if (status != -1) {
         fprintf(stderr, "%s: expected rejection, got %d\n", label, status);
@@ -130,7 +212,7 @@ static void expect_rejected(const unsigned char* data, size_t length, const char
         abort();
     }
 
-    fclose(file);
+    assert(error[0] != '\0');
 }
 
 int main() {

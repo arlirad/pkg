@@ -44,22 +44,37 @@ static int copy_text(char* destination, size_t capacity, const char* source) {
 }
 
 static void remove_tree(const char* path) {
-    DIR* directory = opendir(path);
-    if (directory == NULL) {
-        remove(path);
+    // Delete one entry per scan: a directory iterator that is read while its
+    // entries disappear can skip the next one (the tmpfs iterates by slot), and
+    // the skipped entry would keep the parent from being removed.
+    for (;;) {
+        DIR* directory = opendir(path);
+        if (directory == NULL) {
+            remove(path);
 
-        return;
-    }
+            return;
+        }
 
-    struct dirent* entry;
+        char child[PKG_STORE_PATH_MAX] = {0};
 
-    while ((entry = readdir(directory)) != NULL) {
-        if (strcmp(entry->d_name, ".") == 0 || strcmp(entry->d_name, "..") == 0)
-            continue;
+        struct dirent* entry;
 
-        char child[PKG_STORE_PATH_MAX];
+        while ((entry = readdir(directory)) != NULL) {
+            if (strcmp(entry->d_name, ".") == 0 || strcmp(entry->d_name, "..") == 0)
+                continue;
 
-        snprintf(child, sizeof child, "%s/%s", path, entry->d_name);
+            snprintf(child, sizeof child, "%s/%s", path, entry->d_name);
+
+            break;
+        }
+
+        closedir(directory);
+
+        if (child[0] == '\0') {
+            rmdir(path);
+
+            return;
+        }
 
         struct stat info;
 
@@ -68,9 +83,6 @@ static void remove_tree(const char* path) {
         else
             remove(child);
     }
-
-    closedir(directory);
-    rmdir(path);
 }
 
 static int file_exists(const char* path) {
@@ -612,7 +624,6 @@ struct transaction {
     struct pkg_context* context;
     char                staging[PKG_STORE_PATH_MAX];
     char                archive[PKG_STORE_PATH_MAX];
-    char                plain[PKG_STORE_PATH_MAX];
     char (*moved)[PKG_PATH_MAX];
     size_t moved_count;
     char (*backed)[PKG_PATH_MAX];
@@ -623,101 +634,213 @@ struct transaction {
     size_t file_count;
 };
 
-static int apply_manifest(struct transaction*        transaction,
-                          const struct pkg_manifest* manifest, struct pkg_tar* tar,
-                          char* error, size_t error_size) {
-    for (size_t index = 0; index < manifest->file_count; ++index) {
-        const struct pkg_manifest_file* file = &manifest->files[index];
+struct install_sink {
+    struct transaction*             transaction;
+    const struct plan_entry*        plan;
+    char*                           error;
+    size_t                          error_size;
+    int                             status;
+    int                             have_manifest;
+    char*                           json;
+    size_t                          json_size;
+    size_t                          json_used;
+    struct pkg_manifest             manifest;
+    size_t                          file_index;
+    const struct pkg_manifest_file* current;
+    FILE*                           output;
+    struct pkg_sha256               digest;
+    struct pkg_tar                  tar;
+};
 
-        struct pkg_tar_entry entry;
+static int sink_abort(struct install_sink* sink) {
+    // The failing helper already wrote the reason.
+    sink->status = -1;
 
-        const int status = pkg_tar_next(tar, &entry, error, error_size);
+    return -1;
+}
 
-        if (status != 1)
-            return fail(error, error_size, "archive is missing %s", file->path);
+static int sink_fail(struct install_sink* sink, const char* format, ...) {
+    sink->status = -1;
 
-        if (strcmp(entry.path, file->path) != 0 ||
-            entry.type != (file->is_dir ? pkg_tar_dir : pkg_tar_file) ||
-            entry.size != file->size)
-            return fail(error, error_size, "archive entry %s does not match the manifest",
-                        entry.path);
+    if (sink->error == NULL || sink->error_size == 0)
+        return -1;
 
-        char target[PKG_STORE_PATH_MAX];
+    va_list arguments;
 
-        pkg_store_join(transaction->staging, file->path, target, sizeof target);
+    va_start(arguments, format);
+    vsnprintf(sink->error, sink->error_size, format, arguments);
+    va_end(arguments);
 
-        if (file->is_dir) {
-            if (pkg_store_mkdirs(target, error, error_size) != 0)
-                return -1;
+    return -1;
+}
 
-            continue;
-        }
+static int sink_entry(void* context, const struct pkg_tar_entry* entry) {
+    struct install_sink* sink = context;
 
-        char parent[PKG_STORE_PATH_MAX];
+    if (sink->status != 0)
+        return -1;
 
-        snprintf(parent, sizeof parent, "%s", target);
+    if (!sink->have_manifest) {
+        if (strcmp(entry->path, "package.json") != 0 || entry->type != pkg_tar_file)
+            return sink_fail(sink, "archive does not start with package.json");
 
-        char* slash = strrchr(parent, '/');
-        if (slash != NULL) {
-            *slash = '\0';
+        if (entry->size > manifest_limit)
+            return sink_fail(sink, "package.json is too large");
 
-            if (pkg_store_mkdirs(parent, error, error_size) != 0)
-                return -1;
-        }
+        sink->json_size = (size_t) entry->size;
+        sink->json      = malloc(sink->json_size + 1);
 
-        FILE* output = fopen(target, "wb");
-        if (output == NULL)
-            return fail(error, error_size, "cannot create %s", file->path);
+        if (sink->json == NULL)
+            return sink_fail(sink, "out of memory");
 
-        struct pkg_sha256 digest;
+        return 0;
+    }
 
-        unsigned char buffer[16384];
+    if (sink->file_index >= sink->manifest.file_count)
+        return sink_fail(sink, "archive has entries beyond the manifest");
 
-        pkg_sha256_init(&digest);
+    const struct pkg_manifest_file* file = &sink->manifest.files[sink->file_index];
 
-        unsigned long long remaining = file->size;
+    if (strcmp(entry->path, file->path) != 0 ||
+        entry->type != (file->is_dir ? pkg_tar_dir : pkg_tar_file) ||
+        entry->size != file->size)
+        return sink_fail(sink, "archive entry %s does not match the manifest",
+                         entry->path);
 
-        while (remaining != 0) {
-            size_t wanted =
-                remaining < sizeof buffer ? (size_t) remaining : sizeof buffer;
-            size_t got = pkg_tar_read(tar, buffer, wanted);
+    char target[PKG_STORE_PATH_MAX];
 
-            if (got == 0) {
-                fclose(output);
+    pkg_store_join(sink->transaction->staging, file->path, target, sizeof target);
 
-                return fail(error, error_size, "truncated archive member %s", file->path);
-            }
+    if (file->is_dir) {
+        if (pkg_store_mkdirs(target, sink->error, sink->error_size) != 0)
+            return sink_abort(sink);
 
-            pkg_sha256_update(&digest, buffer, got);
+        sink->current = file;
 
-            if (fwrite(buffer, 1, got, output) != got) {
-                fclose(output);
+        return 0;
+    }
 
-                return fail(error, error_size, "cannot write %s", file->path);
-            }
+    char parent[PKG_STORE_PATH_MAX];
 
-            remaining -= got;
-        }
+    snprintf(parent, sizeof parent, "%s", target);
+
+    char* slash = strrchr(parent, '/');
+    if (slash != NULL) {
+        *slash = '\0';
+
+        if (pkg_store_mkdirs(parent, sink->error, sink->error_size) != 0)
+            return sink_abort(sink);
+    }
+
+    sink->current = file;
+    sink->output  = fopen(target, "wb");
+
+    if (sink->output == NULL)
+        return sink_fail(sink, "cannot create %s", file->path);
+
+    pkg_sha256_init(&sink->digest);
+
+    return 0;
+}
+
+static int sink_data(void* context, const void* bytes, size_t length) {
+    struct install_sink* sink = context;
+
+    if (sink->status != 0)
+        return -1;
+
+    if (!sink->have_manifest) {
+        if (sink->json_used > sink->json_size ||
+            length > sink->json_size - sink->json_used)
+            return sink_fail(sink, "package.json is larger than announced");
+
+        memcpy(sink->json + sink->json_used, bytes, length);
+
+        sink->json_used += length;
+
+        return 0;
+    }
+
+    if (sink->output == NULL || sink->current == NULL)
+        return sink_fail(sink, "archive data outside a member");
+
+    pkg_sha256_update(&sink->digest, bytes, length);
+
+    if (fwrite(bytes, 1, length, sink->output) != length)
+        return sink_fail(sink, "cannot write %s", sink->current->path);
+
+    return 0;
+}
+
+static int sink_end(void* context) {
+    struct install_sink* sink = context;
+
+    if (sink->status != 0)
+        return -1;
+
+    if (!sink->have_manifest) {
+        if (sink->json_used != sink->json_size)
+            return sink_fail(sink, "truncated package.json");
+
+        if (pkg_manifest_parse(sink->json, sink->json_used, &sink->manifest, sink->error,
+                               sink->error_size) != 0)
+            return sink_abort(sink);
+
+        if (strcmp(sink->manifest.name, sink->plan->package->name) != 0 ||
+            strcmp(sink->manifest.version, sink->plan->version->version) != 0)
+            return sink_fail(sink, "manifest identity does not match the index");
+
+        if (sink->manifest.user_count != 0)
+            return sink_fail(sink, "user creation is not implemented yet");
+
+        if (pkg_store_mkdirs(sink->transaction->staging, sink->error, sink->error_size) !=
+            0)
+            return sink_abort(sink);
+
+        sink->have_manifest = 1;
+
+        return 0;
+    }
+
+    const struct pkg_manifest_file* file = sink->current;
+    if (file == NULL)
+        return sink_fail(sink, "archive member without a header");
+
+    if (!file->is_dir) {
+        if (sink->output == NULL)
+            return sink_fail(sink, "archive data outside a member");
+
+        FILE* output = sink->output;
+
+        sink->output = NULL;
 
         if (fclose(output) != 0)
-            return fail(error, error_size, "cannot write %s", file->path);
+            return sink_fail(sink, "cannot write %s", file->path);
 
         unsigned char raw[PKG_SHA256_DIGEST_SIZE];
         char          text[PKG_SHA256_HEX_SIZE];
 
-        pkg_sha256_final(&digest, raw);
+        pkg_sha256_final(&sink->digest, raw);
         pkg_sha256_hex(raw, text);
 
         if (strcmp(text, file->sha256) != 0)
-            return fail(error, error_size, "digest mismatch for %s", file->path);
+            return sink_fail(sink, "digest mismatch for %s", file->path);
     }
 
-    struct pkg_tar_entry extra;
+    sink->current = NULL;
 
-    if (pkg_tar_next(tar, &extra, error, error_size) != 0)
-        return fail(error, error_size, "archive has entries beyond the manifest");
+    ++sink->file_index;
 
     return 0;
+}
+
+/// The gzip decoder's sink: every decompressed chunk runs through the tar
+/// parser, which in turn dispatches members to the install sink above.  The
+/// archive is therefore never spooled back to disk.
+static int install_feed(void* context, const void* bytes, size_t length) {
+    struct install_sink* sink = context;
+
+    return pkg_tar_feed(&sink->tar, bytes, length, sink->error, sink->error_size);
 }
 
 static void rollback(struct transaction* transaction) {
@@ -929,6 +1052,33 @@ static int commit(struct transaction* transaction, const struct pkg_manifest* ma
     return 0;
 }
 
+/// Tear down an unfinished install: close the open member, drop the manifest,
+/// the archive and whatever reached the staging tree.
+static void finish_install(struct install_sink* sink, struct transaction* transaction) {
+    if (sink->output != NULL)
+        fclose(sink->output);
+
+    sink->output = NULL;
+
+    free(sink->json);
+
+    sink->json = NULL;
+
+    if (sink->have_manifest)
+        pkg_manifest_free(&sink->manifest);
+
+    sink->have_manifest = 0;
+
+    free(transaction->moved);
+    free(transaction->backed);
+
+    transaction->moved  = NULL;
+    transaction->backed = NULL;
+
+    remove(transaction->archive);
+    remove_tree(transaction->staging);
+}
+
 static int install_one(struct pkg_context* context, const struct plan_entry* entry,
                        int explicit, char* error, size_t error_size) {
     char archive_url[PKG_STORE_PATH_MAX];
@@ -939,13 +1089,12 @@ static int install_one(struct pkg_context* context, const struct plan_entry* ent
     pkg_store_archive_url(source, entry->package->name, entry->version->version,
                           archive_url, sizeof archive_url);
 
-    struct transaction transaction = {0};
+    struct transaction  transaction = {0};
+    struct install_sink sink        = {0};
 
     transaction.context = context;
 
     snprintf(transaction.archive, sizeof transaction.archive, "%s/.pkg/tmp/%s-%s.tar.gz",
-             context->store.root, entry->package->name, entry->version->version);
-    snprintf(transaction.plain, sizeof transaction.plain, "%s/.pkg/tmp/%s-%s.tar",
              context->store.root, entry->package->name, entry->version->version);
     snprintf(transaction.staging, sizeof transaction.staging, "%s/.pkg/tmp/stage-%ld",
              context->store.root, (long) getpid());
@@ -956,12 +1105,12 @@ static int install_one(struct pkg_context* context, const struct plan_entry* ent
     char digest[PKG_SHA256_HEX_SIZE];
 
     if (hash_file(transaction.archive, digest, error, error_size) != 0)
-        goto failed;
+        goto finished;
 
     if (strcmp(digest, entry->version->sha256) != 0) {
         fail(error, error_size, "archive digest mismatch for %s", entry->package->name);
 
-        goto failed;
+        goto finished;
     }
 
     struct stat info;
@@ -970,195 +1119,83 @@ static int install_one(struct pkg_context* context, const struct plan_entry* ent
         (unsigned long long) info.st_size != entry->version->size) {
         fail(error, error_size, "archive size mismatch for %s", entry->package->name);
 
-        goto failed;
+        goto finished;
     }
 
     FILE* compressed = fopen(transaction.archive, "rb");
     if (compressed == NULL) {
         fail(error, error_size, "cannot read the archive");
 
-        goto failed;
+        goto finished;
     }
 
-    FILE* plain = fopen(transaction.plain, "wb");
-    if (plain == NULL) {
-        fclose(compressed);
-        fail(error, error_size, "cannot create the decompressed archive");
+    sink.transaction = &transaction;
+    sink.plan        = entry;
+    sink.error       = error;
+    sink.error_size  = error_size;
 
-        goto failed;
-    }
+    const struct pkg_tar_sink tar_sink = {
+        .context = &sink,
+        .entry   = sink_entry,
+        .data    = sink_data,
+        .end     = sink_end,
+    };
 
-    const int gunzip = pkg_gunzip(compressed, plain, 256u << 20, error, error_size);
+    pkg_tar_init(&sink.tar, &tar_sink);
 
-    fclose(plain);
+    const struct pkg_gunzip_sink gunzip_sink = {
+        .context = &sink,
+        .write   = install_feed,
+    };
+
+    const int gunzip =
+        pkg_gunzip(compressed, &gunzip_sink, 256u << 20, error, error_size);
+
     fclose(compressed);
 
-    if (gunzip != 0)
-        goto failed;
+    if (gunzip != 0 || sink.status != 0) {
+        if (error != NULL && error_size != 0 && error[0] == '\0')
+            snprintf(error, error_size, "cannot read the archive");
 
-    FILE* tar_file = fopen(transaction.plain, "rb");
-    if (tar_file == NULL) {
-        fail(error, error_size, "cannot read the decompressed archive");
-
-        goto failed;
+        goto finished;
     }
 
-    struct pkg_tar tar = {0};
+    if (pkg_tar_finish(&sink.tar, error, error_size) != 0)
+        goto finished;
 
-    tar.file = tar_file;
-
-    struct pkg_tar_entry entry_json;
-    struct pkg_manifest  manifest;
-
-    if (pkg_tar_next(&tar, &entry_json, error, error_size) != 1 ||
-        strcmp(entry_json.path, "package.json") != 0 || entry_json.type != pkg_tar_file) {
-        fclose(tar_file);
+    if (!sink.have_manifest) {
         fail(error, error_size, "archive does not start with package.json");
 
-        goto failed;
+        goto finished;
     }
 
-    if (entry_json.size > manifest_limit) {
-        fclose(tar_file);
-        fail(error, error_size, "package.json is too large");
+    if (sink.file_index != sink.manifest.file_count) {
+        fail(error, error_size, "archive is missing %s",
+             sink.manifest.files[sink.file_index].path);
 
-        goto failed;
+        goto finished;
     }
 
-    char* json = malloc((size_t) entry_json.size + 1);
-    if (json == NULL) {
-        fclose(tar_file);
-        fail(error, error_size, "out of memory");
-
-        goto failed;
-    }
-
-    size_t read_total = 0;
-
-    while (read_total < entry_json.size) {
-        const size_t got =
-            pkg_tar_read(&tar, json + read_total, (size_t) entry_json.size - read_total);
-        if (got == 0)
-            break;
-
-        read_total += got;
-    }
-
-    fclose(tar_file);
-
-    if (read_total != entry_json.size) {
-        free(json);
-        fail(error, error_size, "truncated package.json");
-
-        goto failed;
-    }
-
-    json[read_total] = '\0';
-
-    if (pkg_manifest_parse(json, read_total, &manifest, error, error_size) != 0) {
-        free(json);
-
-        goto failed;
-    }
-
-    free(json);
-
-    if (strcmp(manifest.name, entry->package->name) != 0 ||
-        strcmp(manifest.version, entry->version->version) != 0) {
-        pkg_manifest_free(&manifest);
-        fail(error, error_size, "manifest identity does not match the index");
-
-        goto failed;
-    }
-
-    if (manifest.user_count != 0) {
-        pkg_manifest_free(&manifest);
-        fail(error, error_size, "user creation is not implemented yet");
-
-        goto failed;
-    }
-
-    if (pkg_store_mkdirs(transaction.staging, error, error_size) != 0) {
-        pkg_manifest_free(&manifest);
-
-        goto failed;
-    }
-
-    tar_file = fopen(transaction.plain, "rb");
-    if (tar_file == NULL) {
-        pkg_manifest_free(&manifest);
-        fail(error, error_size, "cannot reopen the decompressed archive");
-
-        goto failed;
-    }
-
-    // Skip package.json again, then match the payload against the manifest.
-    struct pkg_tar second = {0};
-
-    second.file = tar_file;
-
-    struct pkg_tar_entry skipped;
-
-    if (pkg_tar_next(&second, &skipped, error, error_size) != 1) {
-        fclose(tar_file);
-        pkg_manifest_free(&manifest);
-        fail(error, error_size, "cannot read the archive");
-
-        goto failed;
-    }
-
-    const int applied =
-        apply_manifest(&transaction, &manifest, &second, error, error_size);
-
-    fclose(tar_file);
-
-    if (applied != 0) {
-        pkg_manifest_free(&manifest);
-
-        goto failed;
-    }
-
-    if (commit(&transaction, &manifest, explicit ? manifest.name : NULL, error,
-               error_size) != 0) {
-        pkg_manifest_free(&manifest);
-
+    if (commit(&transaction, &sink.manifest, explicit ? sink.manifest.name : NULL, error,
+               error_size) != 0)
         goto rollback;
-    }
 
     char state_file[PKG_STORE_PATH_MAX];
 
     state_path(context, state_file, sizeof state_file);
 
-    if (pkg_state_save(state_file, &context->state, error, error_size) != 0) {
-        pkg_manifest_free(&manifest);
-
+    if (pkg_state_save(state_file, &context->state, error, error_size) != 0)
         goto rollback;
-    }
 
-    pkg_manifest_free(&manifest);
-
-    free(transaction.moved);
-    free(transaction.backed);
-
-    remove(transaction.archive);
-    remove(transaction.plain);
-
-    remove_tree(transaction.staging);
+    finish_install(&sink, &transaction);
 
     return 0;
 
 rollback:
     rollback(&transaction);
-    remove(transaction.archive);
-    remove(transaction.plain);
-    free(transaction.moved);
-    free(transaction.backed);
 
-    return -1;
-
-failed:
-    remove(transaction.archive);
-    remove(transaction.plain);
+finished:
+    finish_install(&sink, &transaction);
 
     return -1;
 }

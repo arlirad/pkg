@@ -54,6 +54,19 @@ static size_t drain(FILE* file, unsigned char** out) {
     return used;
 }
 
+struct collector {
+    FILE* file;
+};
+
+static int collector_write(void* context, const void* bytes, size_t length) {
+    struct collector* collector = context;
+
+    if (fwrite(bytes, 1, length, collector->file) != length)
+        return -1;
+
+    return 0;
+}
+
 static int decompress(const unsigned char* data, size_t length, size_t limit,
                       unsigned char** out, size_t* out_size, char* error,
                       size_t error_size) {
@@ -62,7 +75,14 @@ static int decompress(const unsigned char* data, size_t length, size_t limit,
 
     assert(output != NULL);
 
-    const int status = pkg_gunzip(input, output, limit, error, error_size);
+    struct collector collector = {output};
+
+    const struct pkg_gunzip_sink sink = {
+        .context = &collector,
+        .write   = collector_write,
+    };
+
+    const int status = pkg_gunzip(input, &sink, limit, error, error_size);
 
     *out_size = 0;
 

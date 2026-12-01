@@ -1,6 +1,5 @@
 #include "inflate.h"
 
-#include <errno.h>
 #include <stdint.h>
 #include <stdio.h>
 #include <string.h>
@@ -27,14 +26,14 @@ struct huffman {
 };
 
 struct output {
-    FILE*         file;
-    unsigned char window[window_size];
-    unsigned char buffer[65536];
-    size_t        position;
-    size_t        buffered;
-    size_t        total;
-    size_t        limit;
-    uint32_t      crc;
+    const struct pkg_gunzip_sink* sink;
+    unsigned char                 window[window_size];
+    unsigned char                 buffer[65536];
+    size_t                        position;
+    size_t                        buffered;
+    size_t                        total;
+    size_t                        limit;
+    uint32_t                      crc;
 };
 
 static int fail(char* error, size_t size, const char* text) {
@@ -197,13 +196,11 @@ static int output_flush(struct output* out, char* error, size_t error_size) {
 
     out->crc = crc_update(out->crc, out->buffer, out->buffered);
 
-    const size_t written = fwrite(out->buffer, 1, out->buffered, out->file);
-
-    if (written != out->buffered) {
-        if (error != NULL && error_size != 0)
-            snprintf(error, error_size,
-                     "failed to write decompressed data (%zu of %zu, errno %d)", written,
-                     out->buffered, errno);
+    if (out->sink->write(out->sink->context, out->buffer, out->buffered) != 0) {
+        // The sink owns the message: keep it instead of masking it with a
+        // generic one.
+        if (error != NULL && error_size != 0 && error[0] == '\0')
+            snprintf(error, error_size, "failed to consume decompressed data");
 
         return -1;
     }
@@ -485,8 +482,14 @@ static int read_byte(FILE* file, unsigned* value) {
     return 1;
 }
 
-int pkg_gunzip(FILE* in, FILE* out_file, size_t max_output, char* error,
-               size_t error_size) {
+int pkg_gunzip(FILE* in, const struct pkg_gunzip_sink* sink, size_t max_output,
+               char* error, size_t error_size) {
+    if (sink == NULL || sink->write == NULL)
+        return fail(error, error_size, "no decompression sink");
+
+    if (error != NULL && error_size != 0)
+        error[0] = '\0';
+
     unsigned header[10];
 
     for (unsigned index = 0; index < 10; ++index) {
@@ -551,7 +554,7 @@ int pkg_gunzip(FILE* in, FILE* out_file, size_t max_output, char* error,
 
     struct output out = {0};
 
-    out.file  = out_file;
+    out.sink  = sink;
     out.limit = max_output == 0 ? (size_t) -1 : max_output;
 
     unsigned final = 0;
