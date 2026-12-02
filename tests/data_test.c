@@ -179,10 +179,89 @@ static void test_index() {
            0);
 }
 
+static void test_groups() {
+    const char* text =
+        "{\"schema\": 2, \"arch\": \"x86_64\", \"repository\": {\"name\": \"astia\","
+        " \"channel\": \"stable\"}, \"packages\": {"
+        " \"hello\": {\"versions\": {\"1.0.0\": {\"compression\": \"gzip\","
+        "  \"sha256\": "
+        "\"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\","
+        "  \"size\": 10}}},"
+        " \"world\": {\"versions\": {\"1.0.0\": {\"compression\": \"gzip\","
+        "  \"sha256\": "
+        "\"bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb\","
+        "  \"size\": 11}}}},"
+        " \"groups\": {\"base\": [\"hello\", \"world\"]}}";
+
+    struct pkg_index index;
+
+    char error[256] = {0};
+
+    assert(pkg_index_parse(text, strlen(text), &index, error, sizeof error) == 0);
+    assert(index.group_count == 1);
+
+    const struct pkg_index_group* group = pkg_index_find_group(&index, "base");
+
+    assert(group != NULL && group->member_count == 2);
+    assert(strcmp(group->members[0], "hello") == 0);
+    assert(strcmp(group->members[1], "world") == 0);
+
+    // A group is not a package and vice versa.
+    assert(pkg_index_find(&index, "base") == NULL);
+    assert(pkg_index_find_group(&index, "hello") == NULL);
+
+    // The writer round-trips groups, so a merged cache keeps them.
+    const char* path = "pkg_groups_test.tmp";
+
+    assert(pkg_index_write(&index, path, error, sizeof error) == 0);
+    pkg_index_free(&index);
+
+    FILE* file = fopen(path, "rb");
+    assert(file != NULL);
+
+    char   written[4096];
+    size_t length = fread(written, 1, sizeof written - 1, file);
+
+    written[length] = '\0';
+
+    fclose(file);
+    remove(path);
+
+    assert(pkg_index_parse(written, length, &index, error, sizeof error) == 0);
+    assert(index.group_count == 1);
+
+    group = pkg_index_find_group(&index, "base");
+
+    assert(group != NULL && group->member_count == 2);
+    assert(strcmp(group->members[0], "hello") == 0);
+    assert(strcmp(group->members[1], "world") == 0);
+
+    pkg_index_free(&index);
+
+    const char* empty_group = "{\"schema\": 2, \"arch\": \"x86_64\", \"packages\": {},"
+                              " \"groups\": {\"base\": []}}";
+
+    assert(pkg_index_parse(empty_group, strlen(empty_group), &index, error,
+                           sizeof error) != 0);
+
+    const char* bad_member = "{\"schema\": 2, \"arch\": \"x86_64\", \"packages\": {},"
+                             " \"groups\": {\"base\": [\"not a name\"]}}";
+
+    assert(pkg_index_parse(bad_member, strlen(bad_member), &index, error, sizeof error) !=
+           0);
+
+    const char* bad_groups = "{\"schema\": 2, \"arch\": \"x86_64\", \"packages\": {},"
+                             " \"groups\": []}";
+
+    assert(pkg_index_parse(bad_groups, strlen(bad_groups), &index, error, sizeof error) !=
+           0);
+}
+
 int main() {
     test_json();
     test_manifest();
     test_index();
+    test_groups();
 
     return 0;
 }

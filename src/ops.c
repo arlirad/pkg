@@ -345,6 +345,52 @@ static int merge_index(struct pkg_index* target, struct pkg_index* source, char*
         }
     }
 
+    for (size_t group = 0; group < source->group_count; ++group) {
+        const struct pkg_index_group* incoming = &source->groups[group];
+
+        struct pkg_index_group* present = NULL;
+
+        for (size_t position = 0; position < target->group_count; ++position) {
+            if (strcmp(target->groups[position].name, incoming->name) == 0)
+                present = &target->groups[position];
+        }
+
+        if (present == NULL) {
+            if (target->group_count == PKG_MAX_GROUPS)
+                return fail(error, error_size, "too many groups");
+
+            struct pkg_index_group* grown =
+                realloc(target->groups, (target->group_count + 1) * sizeof *grown);
+            if (grown == NULL)
+                return fail(error, error_size, "out of memory");
+
+            target->groups                        = grown;
+            target->groups[target->group_count++] = *incoming;
+
+            continue;
+        }
+
+        for (size_t member = 0; member < incoming->member_count; ++member) {
+            int known = 0;
+
+            for (size_t have = 0; have < present->member_count; ++have) {
+                if (strcmp(present->members[have], incoming->members[member]) == 0)
+                    known = 1;
+            }
+
+            if (known)
+                continue;
+
+            if (present->member_count == PKG_GROUP_MEMBERS_MAX)
+                return fail(error, error_size, "group %s has too many members",
+                            present->name);
+
+            memcpy(present->members[present->member_count], incoming->members[member],
+                   PKG_NAME_MAX);
+            ++present->member_count;
+        }
+    }
+
     return 0;
 }
 
@@ -1212,39 +1258,55 @@ int pkg_op_install(struct pkg_context* context, const char* name, const char* ve
 
     struct plan plan = {0};
 
-    const struct pkg_index_package* package = pkg_index_find(&context->index, name);
+    // A bare name may name a group; every member is installed explicitly, so
+    // `pkg install <group>` gives the same system as listing them all.
+    const struct pkg_index_group* group =
+        version == NULL ? pkg_index_find_group(&context->index, name) : NULL;
 
-    if (package == NULL)
-        return fail(error, error_size, "package %s is not in the index", name);
-
-    if (version != NULL) {
-        const struct pkg_index_version* exact = pkg_index_find_version(package, version);
-        if (exact == NULL)
-            return fail(error, error_size, "package %s has no version %s", name, version);
-
-        if (plan.count == sizeof plan.entries / sizeof plan.entries[0])
-            return fail(error, error_size, "too many packages to install");
-
-        plan.entries[plan.count++] = (struct plan_entry){package, exact, 1};
-
-        for (size_t index = 0; index < exact->dependency_count; ++index) {
-            const struct pkg_dependency* dependency = &exact->dependencies[index];
-
-            struct pkg_constraint parsed;
-
-            if (dependency->constraint[0] != '\0' &&
-                !pkg_constraint_parse(dependency->constraint, &parsed))
-                return fail(error, error_size, "invalid constraint for %s",
-                            dependency->name);
-
-            if (plan_add(context, &plan, dependency->name,
-                         dependency->constraint[0] != '\0' ? &parsed : NULL, 0, 1, error,
+    if (group != NULL) {
+        for (size_t member = 0; member < group->member_count; ++member) {
+            if (plan_add(context, &plan, group->members[member], NULL, 1, 0, error,
                          error_size) != 0)
                 return -1;
         }
     }
-    else if (plan_add(context, &plan, name, NULL, 1, 0, error, error_size) != 0) {
-        return -1;
+    else {
+        const struct pkg_index_package* package = pkg_index_find(&context->index, name);
+
+        if (package == NULL)
+            return fail(error, error_size, "package %s is not in the index", name);
+
+        if (version != NULL) {
+            const struct pkg_index_version* exact =
+                pkg_index_find_version(package, version);
+            if (exact == NULL)
+                return fail(error, error_size, "package %s has no version %s", name,
+                            version);
+
+            if (plan.count == sizeof plan.entries / sizeof plan.entries[0])
+                return fail(error, error_size, "too many packages to install");
+
+            plan.entries[plan.count++] = (struct plan_entry){package, exact, 1};
+
+            for (size_t index = 0; index < exact->dependency_count; ++index) {
+                const struct pkg_dependency* dependency = &exact->dependencies[index];
+
+                struct pkg_constraint parsed;
+
+                if (dependency->constraint[0] != '\0' &&
+                    !pkg_constraint_parse(dependency->constraint, &parsed))
+                    return fail(error, error_size, "invalid constraint for %s",
+                                dependency->name);
+
+                if (plan_add(context, &plan, dependency->name,
+                             dependency->constraint[0] != '\0' ? &parsed : NULL, 0, 1,
+                             error, error_size) != 0)
+                    return -1;
+            }
+        }
+        else if (plan_add(context, &plan, name, NULL, 1, 0, error, error_size) != 0) {
+            return -1;
+        }
     }
 
     for (size_t index = 0; index < plan.count; ++index) {

@@ -93,7 +93,7 @@ def build_package(repo, name, version, files, dependencies=(), config=(), users=
     }
 
 
-def write_index(repo, packages):
+def write_index(repo, packages, groups=None):
     index = {
         "schema": 2,
         "arch": ARCH,
@@ -104,6 +104,9 @@ def write_index(repo, packages):
 
     for name, version, entry in packages:
         index["packages"].setdefault(name, {"versions": {}})["versions"][version] = entry
+
+    if groups:
+        index["groups"] = groups
 
     path = os.path.join(repo, ARCH, "index.json")
     with open(path, "w", encoding="utf-8") as handle:
@@ -301,6 +304,40 @@ def main():
                  if line.startswith("preexisting:")]
     check(lines == ["preexisting:x:4242:4242::/home/preexisting:/bin/sh"],
           f"existing account was rewritten: {lines}")
+
+    # A group installs every member explicitly, like pacman groups: the state
+    # records them as requested, not as dependencies.
+    group_root = os.path.join(work, "group-root")
+    os.makedirs(group_root)
+
+    group_packages = [
+        ("group-one", "1.0.0",
+         build_package(repo, "group-one", "1.0.0",
+                       [("share/group-one.txt", b"one\n")])),
+        ("group-two", "1.0.0",
+         build_package(repo, "group-two", "1.0.0",
+                       [("share/group-two.txt", b"two\n")])),
+    ]
+    write_index(repo, group_packages, groups={"tools": ["group-one", "group-two"]})
+
+    result = run(group_root, "--config", config, "--arch", ARCH, "-s", "--repo", "local")
+    check(result.returncode == 0, f"group sync failed: {result.stderr}")
+
+    result = run(group_root, "-i", "tools")
+    check(result.returncode == 0, f"group install failed: {result.stderr}")
+    check(result.stdout.count("installed group-") == 2,
+          f"group did not install every member: {result.stdout}")
+    for name in ("group-one", "group-two"):
+        check(os.path.exists(os.path.join(group_root, "share", name + ".txt")),
+              f"group member {name} missing")
+
+    result = run(group_root, "list")
+    check("group-one 1.0.0" in result.stdout and "(dependency)" not in result.stdout,
+          f"group members were not explicit: {result.stdout}")
+
+    # Only a bare name names a group; asking for a version of one is an error.
+    result = run(group_root, "-i", "tools", "1.0.0")
+    check(result.returncode != 0, "a versioned group install must fail")
 
     print("e2e: ok")
     shutil.rmtree(work)

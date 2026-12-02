@@ -49,6 +49,29 @@ index and their names are derived, never stored:
 value is an error, not a guess.  `size` and `sha256` describe the compressed
 archive.
 
+### Groups
+
+An index may publish named groups, so that one command installs a whole
+system:
+
+```json
+"groups": {
+  "astia": ["kernel", "init", "libc", "coreutils", "pkg"],
+  "devel": ["gcc", "make", "binutils"]
+}
+```
+
+`pkg install <group>` installs every member exactly as if it had been named on
+the command line: each member is explicit in the installed state and its
+dependencies resolve normally.  A version operand does not apply to a group
+(`pkg install astia 1.0.0` is rejected); name a member to pin a version.
+Groups are metadata only: no state entry records the group itself, so the
+installed system is indistinguishable from one built by listing the members.
+Group names follow package name rules and are limited to 31 bytes; members
+must be packages in the same index.  `tools/make-index.py` in
+[astia-packages](https://github.com/arlirad/astia-packages) reads
+`groups.yaml` and validates both.
+
 ## package.json (inside the archive)
 
 ```json

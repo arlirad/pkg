@@ -25,6 +25,17 @@ struct pkg_index_package {
     size_t                    version_count;
 };
 
+#define PKG_MAX_GROUPS 16
+#define PKG_GROUP_NAME_MAX 32
+#define PKG_GROUP_MEMBERS_MAX 64
+
+/// A named set of packages, installed explicitly by `pkg install <group>`.
+struct pkg_index_group {
+    char   name[PKG_GROUP_NAME_MAX];
+    char   members[PKG_GROUP_MEMBERS_MAX][PKG_NAME_MAX];
+    size_t member_count;
+};
+
 struct pkg_index {
     int                       schema;
     char                      arch[32];
@@ -32,6 +43,8 @@ struct pkg_index {
     char                      channel[32];
     struct pkg_index_package* packages;
     size_t                    package_count;
+    struct pkg_index_group*   groups;
+    size_t                    group_count;
 };
 
 /// Parse a schema-2 index.  Only the `gzip` compression is accepted; archive
@@ -48,6 +61,11 @@ void pkg_index_free(struct pkg_index* index);
 
 const struct pkg_index_package* pkg_index_find(const struct pkg_index* index,
                                                const char*             name);
+
+/// Named group, or NULL.  `install` treats a name that is not a package as a
+/// group.
+const struct pkg_index_group* pkg_index_find_group(const struct pkg_index* index,
+                                                   const char*             name);
 
 const struct pkg_index_version*
 pkg_index_find_version(const struct pkg_index_package* package, const char* version);
