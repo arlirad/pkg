@@ -12,7 +12,8 @@ if(ASTIA_BUILD_TESTS)
             src/inflate.c src/tar.c src/path.c src/json.c src/manifest.c
             src/index.c src/state.c src/config.c)
 
-    set(PKG_BINARY_SOURCES src/main.c src/cli.c src/http.c src/store.c src/ops.c)
+    set(PKG_BINARY_SOURCES src/main.c src/cli.c src/http.c src/store.c src/ops.c
+        src/accounts.c)
 
     add_executable(pkg_core_test tests/core_test.c ${PKG_CORE_SOURCES})
     target_include_directories(pkg_core_test PRIVATE src)

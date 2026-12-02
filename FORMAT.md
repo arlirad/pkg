@@ -85,8 +85,15 @@ Rules enforced by the client:
   extraction.
 - Duplicate paths are rejected (also after normalization).
 - `config: true` is only allowed under `etc/`.
-- `users` creates system accounts (implementation pending in the native tool;
-  the parser already validates them).
+- `users` declares the accounts the package needs.  On install the client
+  creates the named group and user in `<root>/etc/group` and `<root>/etc/passwd`
+  when they are missing.  System accounts take the first free id in 100..999;
+  ordinary accounts the first free id in 1000..60000.  An existing name keeps
+  its current id and is never rewritten, so reinstalling is idempotent.  The
+  home directory is created (recursively, mode 0755) when it is absent.  Names
+  are `[a-z_][a-z0-9_-]*`, at most 31 bytes, and `home`/`shell` must be
+  absolute paths.  Removing a package leaves its accounts in place: file
+  ownership depends on those ids, so the client never deletes them.
 
 ## Constraints
 

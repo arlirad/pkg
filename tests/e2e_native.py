@@ -39,7 +39,7 @@ def run(root, *arguments):
     return result
 
 
-def build_package(repo, name, version, files, dependencies=(), config=()):
+def build_package(repo, name, version, files, dependencies=(), config=(), users=()):
     manifest = {
         "format_schema": 2,
         "name": name,
@@ -48,6 +48,9 @@ def build_package(repo, name, version, files, dependencies=(), config=()):
         "files": [],
         "installed_size": 0,
     }
+
+    if users:
+        manifest["users"] = list(users)
 
     entries = []
     for path, data in files:
@@ -228,6 +231,76 @@ def main():
     check(result.returncode == 0, f"named sync failed: {result.stderr}")
     check(result.stdout.count("synced ") == 1,
           f"named sync visited more than one repository: {result.stdout}")
+
+    # A package can declare the accounts it needs; they are created on install
+    # and left alone when they already exist.
+    adduser = build_package(
+        repo, "greeter", "1.0.0", [("bin/greeter", b"#!/bin/sh\ntrue\n")],
+        users=[{"name": "greeter", "group": "greeter", "home": "/var/empty",
+                "shell": "/bin/false", "system": True}])
+    write_index(repo, [
+        ("greeter", "1.0.0", adduser),
+        ("libgreet", "1.0.0", build_package(
+            repo, "libgreet", "1.0.0", [("usr/lib/greet.txt", b"greetings\n")])),
+    ])
+
+    result = run(root, "--config", config, "--arch", ARCH, "-s", "--repo", "local")
+    check(result.returncode == 0, f"sync failed: {result.stderr}")
+    result = run(root, "-i", "greeter")
+    check(result.returncode == 0, f"install with a user failed: {result.stderr}")
+
+    passwd_path = os.path.join(root, "etc/passwd")
+    group_path = os.path.join(root, "etc/group")
+    check(os.path.exists(passwd_path), "install did not create /etc/passwd")
+    check(os.path.exists(group_path), "install did not create /etc/group")
+    with open(passwd_path, encoding="utf-8") as handle:
+        passwd = handle.read().splitlines()
+    with open(group_path, encoding="utf-8") as handle:
+        group = handle.read().splitlines()
+    entries = [line for line in passwd if line.startswith("greeter:")]
+    check(len(entries) == 1, f"greeter account wrong: {passwd}")
+    fields = entries[0].split(":")
+    check(fields[2].isdigit() and 100 <= int(fields[2]) <= 999,
+          f"system uid out of range: {entries[0]}")
+    group_lines = [line for line in group if line.startswith("greeter:")]
+    check(len(group_lines) == 1, f"greeter group wrong: {group}")
+    check(group_lines[0].split(":")[2] == fields[3],
+          f"account gid does not match its group: {entries[0]} / {group_lines[0]}")
+    check(fields[5] == "/var/empty", f"bad home: {entries[0]}")
+    check(fields[6] == "/bin/false", f"bad shell: {entries[0]}")
+    check(any(line.startswith("greeter:") for line in group),
+          f"greeter group missing: {group}")
+    check(os.path.isdir(os.path.join(root, "var/empty")), "home directory missing")
+
+    # Reinstalling keeps the same account and does not duplicate it.
+    result = run(root, "-i", "greeter")
+    check(result.returncode == 0, f"reinstall failed: {result.stderr}")
+    with open(passwd_path, encoding="utf-8") as handle:
+        again = [line for line in handle.read().splitlines() if line.startswith("greeter:")]
+    check(again == entries, f"reinstall changed the account: {again}")
+
+    # An account that already exists with a different id is reused, not moved.
+    with open(passwd_path, "a", encoding="utf-8") as handle:
+        handle.write("preexisting:x:4242:4242::/home/preexisting:/bin/sh\n")
+    with open(group_path, "a", encoding="utf-8") as handle:
+        handle.write("preexisting:x:4242:\n")
+    write_index(repo, [
+        ("greeter", "1.0.0", adduser),
+        ("preexisting-user", "1.0.0", build_package(
+            repo, "preexisting-user", "1.0.0", [("share/preexisting.txt", b"x\n")],
+            users=[{"name": "preexisting", "group": "preexisting",
+                    "home": "/home/preexisting", "shell": "/bin/sh",
+                    "system": True}])),
+    ])
+    result = run(root, "--config", config, "--arch", ARCH, "-s", "--repo", "local")
+    check(result.returncode == 0, f"sync failed: {result.stderr}")
+    result = run(root, "-i", "preexisting-user")
+    check(result.returncode == 0, f"install over an existing account failed: {result.stderr}")
+    with open(passwd_path, encoding="utf-8") as handle:
+        lines = [line for line in handle.read().splitlines()
+                 if line.startswith("preexisting:")]
+    check(lines == ["preexisting:x:4242:4242::/home/preexisting:/bin/sh"],
+          f"existing account was rewritten: {lines}")
 
     print("e2e: ok")
     shutil.rmtree(work)
