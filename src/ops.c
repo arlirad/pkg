@@ -1,5 +1,6 @@
 #include "ops.h"
 
+#include "accounts.h"
 #include "constraint.h"
 #include "inflate.h"
 #include "manifest.h"
@@ -790,9 +791,6 @@ static int sink_end(void* context) {
             strcmp(sink->manifest.version, sink->plan->version->version) != 0)
             return sink_fail(sink, "manifest identity does not match the index");
 
-        if (sink->manifest.user_count != 0)
-            return sink_fail(sink, "user creation is not implemented yet");
-
         if (pkg_store_mkdirs(sink->transaction->staging, sink->error, sink->error_size) !=
             0)
             return sink_abort(sink);
@@ -991,6 +989,13 @@ static int commit(struct transaction* transaction, const struct pkg_manifest* ma
 
         chmod(target, file->mode);
     }
+
+    // Accounts are created after the files are in place: sshd and friends
+    // expect the home directory to exist, and a failure here is reported with
+    // the accounts already made (the files are installed by then too).
+    if (pkg_accounts_apply(transaction->context->store.root, manifest, error,
+                           error_size) != 0)
+        return -1;
 
     // Replace the package's file records with the new ones.
     size_t kept = 0;
