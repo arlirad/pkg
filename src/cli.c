@@ -13,7 +13,7 @@ static const char usage_text[] =
     "\n"
     "Operations:\n"
     "  sync                     sync every configured repository\n"
-    "  install NAME [VERSION]   install a package\n"
+    "  install NAME [VERSION]   install a package or group\n"
     "  remove NAME              remove an installed package\n"
     "  list                     list installed packages\n"
     "  status                   show package root status\n"

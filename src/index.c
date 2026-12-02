@@ -96,9 +96,12 @@ void pkg_index_free(struct pkg_index* index) {
     }
 
     free(index->packages);
+    free(index->groups);
 
     index->packages      = NULL;
     index->package_count = 0;
+    index->groups        = NULL;
+    index->group_count   = 0;
 }
 
 int pkg_index_parse(const char* text, size_t length, struct pkg_index* out, char* error,
@@ -303,6 +306,95 @@ int pkg_index_parse(const char* text, size_t length, struct pkg_index* out, char
         out->packages[out->package_count++] = package;
     }
 
+    const struct pkg_json_value* groups = pkg_json_member(root, "groups");
+
+    if (groups != NULL) {
+        if (groups->type != pkg_json_object) {
+            pkg_json_free(&document);
+            pkg_index_free(out);
+
+            return fail(error, error_size, "the index groups must be an object");
+        }
+
+        size_t group_count = 0;
+
+        for (const struct pkg_json_value* entry = groups->first; entry != NULL;
+             entry                              = entry->next) {
+            ++group_count;
+        }
+
+        if (group_count > PKG_MAX_GROUPS) {
+            pkg_json_free(&document);
+            pkg_index_free(out);
+
+            return fail(error, error_size, "the index has too many groups");
+        }
+
+        if (group_count != 0) {
+            out->groups = calloc(group_count, sizeof *out->groups);
+
+            if (out->groups == NULL) {
+                pkg_json_free(&document);
+                pkg_index_free(out);
+
+                return fail(error, error_size, "out of memory");
+            }
+
+            for (const struct pkg_json_value* entry = groups->first; entry != NULL;
+                 entry                              = entry->next) {
+                if (entry->type != pkg_json_array || entry->key == NULL ||
+                    !pkg_valid_name(entry->key) ||
+                    copy_text(out->groups[out->group_count].name,
+                              sizeof out->groups[out->group_count].name,
+                              entry->key) != 0) {
+                    pkg_json_free(&document);
+                    pkg_index_free(out);
+
+                    return fail(error, error_size, "invalid group name in the index");
+                }
+
+                struct pkg_index_group* group = &out->groups[out->group_count];
+
+                if (entry->first == NULL) {
+                    pkg_json_free(&document);
+                    pkg_index_free(out);
+
+                    char message[96];
+
+                    snprintf(message, sizeof message, "group %s has no members",
+                             group->name);
+
+                    return fail(error, error_size, message);
+                }
+
+                for (const struct pkg_json_value* member = entry->first; member != NULL;
+                     member                              = member->next) {
+                    const char* name = pkg_json_as_string(member);
+
+                    if (name == NULL || !pkg_valid_name(name) ||
+                        group->member_count == PKG_GROUP_MEMBERS_MAX ||
+                        copy_text(group->members[group->member_count],
+                                  sizeof group->members[group->member_count],
+                                  name) != 0) {
+                        pkg_json_free(&document);
+                        pkg_index_free(out);
+
+                        char message[96];
+
+                        snprintf(message, sizeof message, "invalid member in group %s",
+                                 group->name);
+
+                        return fail(error, error_size, message);
+                    }
+
+                    ++group->member_count;
+                }
+
+                ++out->group_count;
+            }
+        }
+    }
+
     pkg_json_free(&document);
 
     return 0;
@@ -427,7 +519,39 @@ int pkg_index_write(const struct pkg_index* index, const char* path, char* error
     if (!failed && index->package_count != 0)
         fputs("\n  ", file);
 
-    fputs("}\n}\n", file);
+    fputs("}", file);
+
+    if (!failed && index->group_count != 0) {
+        fputs(",\n  \"groups\": {", file);
+
+        for (size_t group_index = 0; group_index < index->group_count; ++group_index) {
+            const struct pkg_index_group* group = &index->groups[group_index];
+
+            fputs(group_index == 0 ? "\n" : ",\n", file);
+            fputs("    \"", file);
+            failed = write_escaped(file, group->name) != 0;
+            fputs("\": [", file);
+
+            for (size_t member = 0; member < group->member_count; ++member) {
+                fputs(member == 0 ? "\n" : ",\n", file);
+                fputs("      \"", file);
+                failed = failed || write_escaped(file, group->members[member]) != 0;
+                fputs("\"", file);
+            }
+
+            if (!failed && group->member_count != 0)
+                fputs("\n    ", file);
+
+            fputs("]", file);
+        }
+
+        if (!failed)
+            fputs("\n  ", file);
+
+        fputs("}", file);
+    }
+
+    fputs("\n}\n", file);
 
     if (ferror(file))
         failed = 1;
@@ -449,6 +573,19 @@ const struct pkg_index_package* pkg_index_find(const struct pkg_index* index,
     for (size_t position = 0; position < index->package_count; ++position) {
         if (strcmp(index->packages[position].name, name) == 0)
             return &index->packages[position];
+    }
+
+    return NULL;
+}
+
+const struct pkg_index_group* pkg_index_find_group(const struct pkg_index* index,
+                                                   const char*             name) {
+    if (index == NULL || name == NULL)
+        return NULL;
+
+    for (size_t group = 0; group < index->group_count; ++group) {
+        if (strcmp(index->groups[group].name, name) == 0)
+            return &index->groups[group];
     }
 
     return NULL;
