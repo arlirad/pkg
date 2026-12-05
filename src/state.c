@@ -322,8 +322,7 @@ int pkg_state_load(const char* path, const char* legacy_path, struct pkg_state* 
     return 0;
 }
 
-static int write_meta(sqlite3* database, sqlite3_stmt* statement, const char* key,
-                      const char* value) {
+static int write_meta(sqlite3_stmt* statement, const char* key, const char* value) {
     sqlite3_reset(statement);
     sqlite3_clear_bindings(statement);
     sqlite3_bind_text(statement, 1, key, -1, SQLITE_STATIC);
@@ -385,8 +384,8 @@ int pkg_state_save(const char* path, const struct pkg_state* state, char* error,
         return fail(error, error_size, "cannot write the installed state");
     }
 
-    const int meta_status = write_meta(database, meta, "arch", state->arch) == 0 &&
-                                    write_meta(database, meta, "repo", state->repo) == 0
+    const int meta_status = write_meta(meta, "arch", state->arch) == 0 &&
+                                    write_meta(meta, "repo", state->repo) == 0
                                 ? 0
                                 : -1;
 
