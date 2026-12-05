@@ -11,6 +11,7 @@ import json
 import os
 import pathlib
 import shutil
+import sqlite3
 import stat
 import subprocess
 import sys
@@ -155,6 +156,17 @@ def main():
     check(result.returncode == 0, f"install failed: {result.stderr}")
     check(os.path.exists(os.path.join(root, "bin/hello")), "bin/hello missing")
 
+    # The installed state lives in a SQLite database under /var, not in the
+    # cache directory.
+    database = os.path.join(root, "var/pkg.db")
+    check(os.path.exists(database), "state database missing")
+    check(not os.path.exists(os.path.join(root, ".pkg/state.json")),
+          "legacy JSON state was written")
+    connection = sqlite3.connect(database)
+    check(connection.execute("SELECT count(*) FROM packages").fetchone()[0] == 2,
+          "state database does not list both packages")
+    connection.close()
+
     # A dependency written with an empty constraint means "any version"; the
     # cached index round-trips that spelling.
     result = run(root, "-i", "unconstrained")
@@ -219,6 +231,7 @@ def main():
                      "  - name: extra\n    url: %s\n" % (repo, extra_repo))
 
     shutil.rmtree(os.path.join(root, ".pkg"))
+    os.remove(os.path.join(root, "var/pkg.db"))
 
     result = run(root, "--config", two_repos, "--arch", ARCH, "-s")
     check(result.returncode == 0, f"multi-repo sync failed: {result.stderr}")
@@ -304,6 +317,35 @@ def main():
                  if line.startswith("preexisting:")]
     check(lines == ["preexisting:x:4242:4242::/home/preexisting:/bin/sh"],
           f"existing account was rewritten: {lines}")
+
+    # A root written by the old JSON backend is read once and converted on the
+    # next save.
+    migration_root = os.path.join(work, "migration-root")
+    os.makedirs(os.path.join(migration_root, "bin"))
+    with open(os.path.join(migration_root, "bin/hello"), "w", encoding="utf-8") as handle:
+        handle.write("hello 1.0.0\n")
+    os.makedirs(os.path.join(migration_root, ".pkg"))
+    legacy = {
+        "schema": 2,
+        "arch": "",
+        "repo": "",
+        "packages": {"hello": {"version": "1.0.0", "explicit": True, "users": []}},
+        "files": {"bin/hello": {"package": "hello", "sha256": "0" * 64,
+                                "mode": 0o755, "config": False}},
+    }
+    with open(os.path.join(migration_root, ".pkg/state.json"), "w",
+              encoding="utf-8") as handle:
+        json.dump(legacy, handle)
+
+    result = run(migration_root, "list")
+    check(result.returncode == 0, f"legacy state migration read failed: {result.stderr}")
+    check(result.stdout.strip() == "hello 1.0.0",
+          f"legacy state not read: {result.stdout}")
+
+    result = run(migration_root, "-r", "hello")
+    check(result.returncode == 0, f"legacy state removal failed: {result.stderr}")
+    check(os.path.exists(os.path.join(migration_root, "var/pkg.db")),
+          "legacy state was not converted to SQLite")
 
     # A group installs every member explicitly, like pacman groups: the state
     # records them as requested, not as dependencies.

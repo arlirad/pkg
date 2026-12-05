@@ -22,6 +22,10 @@ if [ ! -f "$sysroot/lib/libcurl.so" ]; then
     echo "pkg: libcurl.so missing from the sysroot: $sysroot/lib" >&2
     exit 1
 fi
+if [ ! -f "$sysroot/lib/libsqlite3.a" ]; then
+    echo "pkg: libsqlite3.a missing from the sysroot: $sysroot/lib" >&2
+    exit 1
+fi
 if [ ! -f "$crt0" ]; then
     echo "pkg: Astia crt0 missing: $crt0" >&2
     exit 1
@@ -54,7 +58,8 @@ done
 # shellcheck disable=SC2086
 "$clang" --target="$target" -nostdlib -Wl,-Bdynamic -Wl,-pie -Wl,-e,_start \
     -Wl,--dynamic-linker=/lib/ld.astia.so -Wl,-rpath-link,"$sysroot/lib" \
-    -o "$out/bin/pkg" "$crt0" $objects "$sysroot/lib/libc.so" \
+    -o "$out/bin/pkg" "$crt0" $objects "$sysroot/lib/libsqlite3.a" \
+    "$sysroot/lib/libc.so" \
     -L"$sysroot/lib" -lcurl "$sysroot/lib/libmbedtls.so" \
     "$sysroot/lib/libmbedx509.so" "$sysroot/lib/libmbedcrypto.so" "$builtins"
 

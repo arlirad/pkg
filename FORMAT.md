@@ -143,11 +143,19 @@ this.
 
 ## Installed state
 
-`<root>/.pkg/state.json` records the architecture, the index URL, every
-installed package (`version`, `explicit`, created users) and every owned file
-(`package`, `sha256`, `mode`, `config`).  `explicit` distinguishes a requested
-install from a dependency; dependencies are removed automatically when no
-installed package requires them, unless `--keep-deps` is used.
+`<root>/var/pkg.db` is a SQLite database (`user_version` 3) recording the
+architecture and index URL (`meta`), every installed package
+(`packages.version`, `packages.explicit`, `package_users`), and every owned
+file (`files.package`, `files.sha256`, `files.mode`, `files.config`).
+`explicit` distinguishes a requested install from a dependency; dependencies
+are removed automatically when no installed package requires them, unless
+`--keep-deps` is used.
+
+A new database is written as `var/pkg.db.tmp` and renamed over the old one,
+so the durable commit point stays a single atomic rename.  Roots installed by
+pkg releases that used the old JSON format still have
+`<root>/.pkg/state.json`; it is imported on read and replaced by the database
+on the next save.
 
 `--purge` also removes configuration files; without it they are kept.
 

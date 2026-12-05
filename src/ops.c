@@ -199,6 +199,11 @@ static int write_text(const char* path, const char* text, size_t length, char* e
 }
 
 static void state_path(const struct pkg_context* context, char* out, size_t capacity) {
+    pkg_store_path(&context->store, "var/pkg.db", out, capacity);
+}
+
+static void legacy_state_path(const struct pkg_context* context, char* out,
+                              size_t capacity) {
     pkg_store_path(&context->store, ".pkg/state.json", out, capacity);
 }
 
@@ -282,10 +287,12 @@ int pkg_context_open(struct pkg_context* context, const char* root,
         return -1;
 
     char path[PKG_STORE_PATH_MAX];
+    char legacy[PKG_STORE_PATH_MAX];
 
     state_path(context, path, sizeof path);
+    legacy_state_path(context, legacy, sizeof legacy);
 
-    if (pkg_state_load(path, &context->state, error, error_size) != 0)
+    if (pkg_state_load(path, legacy, &context->state, error, error_size) != 0)
         return -1;
 
     return 0;
@@ -1272,7 +1279,6 @@ int pkg_op_install(struct pkg_context* context, const char* name, const char* ve
     }
     else {
         const struct pkg_index_package* package = pkg_index_find(&context->index, name);
-
         if (package == NULL)
             return fail(error, error_size, "package %s is not in the index", name);
 
