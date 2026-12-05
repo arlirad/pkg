@@ -279,7 +279,8 @@ int pkg_state_load(const char* path, const char* legacy_path, struct pkg_state* 
 
     sqlite3* database = NULL;
 
-    if (sqlite3_open_v2(path, &database, SQLITE_OPEN_READONLY, NULL) != SQLITE_OK) {
+    if (sqlite3_open_v2(path, &database, SQLITE_OPEN_READONLY, "unix-none") !=
+        SQLITE_OK) {
         if (database != NULL)
             sqlite3_close(database);
 
@@ -345,7 +346,7 @@ int pkg_state_save(const char* path, const struct pkg_state* state, char* error,
     sqlite3* database = NULL;
 
     if (sqlite3_open_v2(temporary, &database, SQLITE_OPEN_READWRITE | SQLITE_OPEN_CREATE,
-                        NULL) != SQLITE_OK) {
+                        "unix-none") != SQLITE_OK) {
         if (database != NULL)
             sqlite3_close(database);
 
@@ -354,7 +355,8 @@ int pkg_state_save(const char* path, const struct pkg_state* state, char* error,
 
     // The new database is built next to the old one and renamed into place,
     // so a crash leaves the previous state untouched.  The rollback journal
-    // would only add work for a file that is discarded on failure.
+    // would only add work for a file that is discarded on failure.  Astia has
+    // no POSIX file locks yet, so both sides use SQLite's lock-free VFS.
     if (exec_sql(database,
                  "PRAGMA journal_mode=OFF;"
                  "PRAGMA synchronous=FULL;"
