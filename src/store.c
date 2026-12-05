@@ -135,6 +135,13 @@ int pkg_store_open(struct pkg_store* store, const char* root, char* error,
     if (pkg_store_mkdirs(temporary, error, error_size) != 0)
         return -1;
 
+    char state_dir_root[PKG_STORE_PATH_MAX];
+
+    pkg_store_path(store, "var", state_dir_root, sizeof state_dir_root);
+
+    if (pkg_store_mkdirs(state_dir_root, error, error_size) != 0)
+        return -1;
+
     snprintf(store->pkg, sizeof store->pkg, "%s", state_dir);
 
     return 0;

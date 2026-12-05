@@ -32,11 +32,14 @@ struct pkg_state {
     size_t                    file_count;
 };
 
-/// Load the installed state.  A missing file is an empty state, not an error.
-int pkg_state_load(const char* path, struct pkg_state* state, char* error,
-                   size_t error_size);
+/// Load the installed state.  A missing file is an empty state, not an error;
+/// a legacy JSON state at `legacy_path` is read when the database does not
+/// exist yet and converted by the next save.
+int pkg_state_load(const char* path, const char* legacy_path, struct pkg_state* state,
+                   char* error, size_t error_size);
 
-/// Write the state atomically: `<path>.tmp`, fsync, rename.
+/// Write the state atomically: build `<path>.tmp` as a fresh SQLite database,
+/// sync it, then rename over `path`.
 int pkg_state_save(const char* path, const struct pkg_state* state, char* error,
                    size_t error_size);
 

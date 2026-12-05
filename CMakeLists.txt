@@ -4,49 +4,56 @@
 if(ASTIA_BUILD_TESTS)
     find_package(Python3 COMPONENTS Interpreter REQUIRED)
     find_package(CURL QUIET)
+    find_package(SQLite3 REQUIRED)
     enable_language(C)
 
     # The prototype's Python driver consumes this helper through
     # PKG_GETOPT_HELPER; it shares pkg_parse_cli() with the native binary.
     set(PKG_CORE_SOURCES src/error.c src/version.c src/constraint.c src/sha256.c
             src/inflate.c src/tar.c src/path.c src/json.c src/manifest.c
-            src/index.c src/state.c src/config.c)
+            src/index.c src/state.c src/state_json.c src/config.c)
 
     set(PKG_BINARY_SOURCES src/main.c src/cli.c src/http.c src/store.c src/ops.c
         src/accounts.c)
 
     add_executable(pkg_core_test tests/core_test.c ${PKG_CORE_SOURCES})
     target_include_directories(pkg_core_test PRIVATE src)
+    target_link_libraries(pkg_core_test PRIVATE SQLite::SQLite3)
     astia_apply_host_sanitizers(pkg_core_test)
     add_test(NAME pkg_core_test COMMAND pkg_core_test)
     astia_add_test_label(pkg_core_test "pkg;host;deterministic")
 
     add_executable(pkg_sha256_test tests/sha256_test.c ${PKG_CORE_SOURCES})
     target_include_directories(pkg_sha256_test PRIVATE src)
+    target_link_libraries(pkg_sha256_test PRIVATE SQLite::SQLite3)
     astia_apply_host_sanitizers(pkg_sha256_test)
     add_test(NAME pkg_sha256_test COMMAND pkg_sha256_test)
     astia_add_test_label(pkg_sha256_test "pkg;host;deterministic")
 
     add_executable(pkg_inflate_test tests/inflate_test.c ${PKG_CORE_SOURCES})
     target_include_directories(pkg_inflate_test PRIVATE src)
+    target_link_libraries(pkg_inflate_test PRIVATE SQLite::SQLite3)
     astia_apply_host_sanitizers(pkg_inflate_test)
     add_test(NAME pkg_inflate_test COMMAND pkg_inflate_test)
     astia_add_test_label(pkg_inflate_test "pkg;host;deterministic")
 
     add_executable(pkg_tar_test tests/tar_test.c ${PKG_CORE_SOURCES})
     target_include_directories(pkg_tar_test PRIVATE src)
+    target_link_libraries(pkg_tar_test PRIVATE SQLite::SQLite3)
     astia_apply_host_sanitizers(pkg_tar_test)
     add_test(NAME pkg_tar_test COMMAND pkg_tar_test)
     astia_add_test_label(pkg_tar_test "pkg;host;deterministic")
 
     add_executable(pkg_data_test tests/data_test.c ${PKG_CORE_SOURCES})
     target_include_directories(pkg_data_test PRIVATE src)
+    target_link_libraries(pkg_data_test PRIVATE SQLite::SQLite3)
     astia_apply_host_sanitizers(pkg_data_test)
     add_test(NAME pkg_data_test COMMAND pkg_data_test)
     astia_add_test_label(pkg_data_test "pkg;host;deterministic")
 
     add_executable(pkg_cli_parser src/cli.c src/cli_helper_main.c ${PKG_CORE_SOURCES})
     target_include_directories(pkg_cli_parser PRIVATE src)
+    target_link_libraries(pkg_cli_parser PRIVATE SQLite::SQLite3)
     astia_apply_host_sanitizers(pkg_cli_parser)
 
     # The native implementation, built for the host so the suites can exercise
@@ -55,7 +62,7 @@ if(ASTIA_BUILD_TESTS)
     if(CURL_FOUND)
         add_executable(pkg_host ${PKG_BINARY_SOURCES} ${PKG_CORE_SOURCES})
         target_include_directories(pkg_host PRIVATE src)
-        target_link_libraries(pkg_host PRIVATE CURL::libcurl)
+        target_link_libraries(pkg_host PRIVATE CURL::libcurl SQLite::SQLite3)
         astia_apply_host_sanitizers(pkg_host)
     else()
         message(STATUS "pkg: host libcurl not found; pkg_host and its e2e test are skipped")
