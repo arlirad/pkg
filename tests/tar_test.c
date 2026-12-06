@@ -215,9 +215,64 @@ static void expect_rejected(const unsigned char* data, size_t length, const char
     assert(error[0] != '\0');
 }
 
+static void put_octal(unsigned char* field, size_t width, unsigned long long value) {
+    char text[32];
+
+    snprintf(text, sizeof text, "%0*llo", (int) (width - 1), value);
+    memcpy(field, text, width - 1);
+
+    field[width - 1] = '\0';
+}
+
+static void build_pax_header(unsigned char header[512], unsigned long long size) {
+    memset(header, 0, 512);
+    memcpy(header, "pax", 3);
+
+    put_octal(header + 100, 8, 0644);
+    put_octal(header + 124, 12, size);
+
+    header[156] = 'x';
+
+    memcpy(header + 257, "ustar\0", 6);
+
+    header[263] = '0';
+    header[264] = '0';
+
+    memset(header + 148, ' ', 8);
+
+    unsigned long long sum = 0;
+
+    for (size_t index = 0; index < 512; ++index) {
+        sum += header[index];
+    }
+
+    char checksum[8];
+
+    snprintf(checksum, sizeof checksum, "%06llo", sum);
+    memcpy(header + 148, checksum, 6);
+
+    header[154] = '\0';
+    header[155] = ' ';
+}
+
+static void test_pax_short_record() {
+    unsigned char archive[1024];
+
+    memset(archive, 0, sizeof archive);
+
+    build_pax_header(archive, 3);
+
+    archive[512] = '1';
+    archive[513] = ' ';
+    archive[514] = 'x';
+
+    expect_rejected(archive, sizeof archive, "short PAX record");
+}
+
 int main() {
     test_ustar();
     test_pax_long_path();
+    test_pax_short_record();
 
     expect_rejected(blob_symlink, blob_symlink_size, "symlink");
     expect_rejected(blob_hardlink, blob_hardlink_size, "hardlink");
