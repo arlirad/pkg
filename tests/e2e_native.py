@@ -381,6 +381,23 @@ def main():
     result = run(group_root, "-i", "tools", "1.0.0")
     check(result.returncode != 0, "a versioned group install must fail")
 
+    # A pre-created .pkg/tmp symlink must not redirect staging/extraction.
+    symlink_root = os.path.join(work, "symlink-root")
+    victim = os.path.join(work, "victim")
+    os.makedirs(symlink_root)
+    os.makedirs(victim)
+    os.makedirs(os.path.join(symlink_root, ".pkg"))
+    os.symlink(victim, os.path.join(symlink_root, ".pkg", "tmp"))
+
+    result = run(symlink_root, "--config", config, "--arch", ARCH, "-s", "--repo",
+                 "local")
+    check(result.returncode == 0, f"symlink-root sync failed: {result.stderr}")
+
+    result = run(symlink_root, "-i", "group-one")
+    check(result.returncode != 0, "install through a symlinked .pkg/tmp must fail")
+    check(not os.path.exists(os.path.join(victim, "share", "group-one.txt")),
+          "package contents were written through the symlinked staging parent")
+
     print("e2e: ok")
     shutil.rmtree(work)
 
