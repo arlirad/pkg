@@ -381,6 +381,21 @@ def main():
     result = run(group_root, "-i", "tools", "1.0.0")
     check(result.returncode != 0, "a versioned group install must fail")
 
+    # A file that cannot be deleted keeps its ownership record and fails the
+    # removal instead of being silently forgotten.
+    blocked = os.path.join(group_root, "share", "group-one.txt")
+    os.remove(blocked)
+    os.makedirs(blocked)
+    with open(os.path.join(blocked, "keep"), "w", encoding="utf-8") as handle:
+        handle.write("x")
+
+    result = run(group_root, "-r", "group-one")
+    check(result.returncode != 0, "removal of an undeletable path must fail")
+
+    result = run(group_root, "list")
+    check("group-one 1.0.0" in result.stdout,
+          f"failed removal dropped the package record: {result.stdout}")
+
     # A pre-created .pkg/tmp symlink must not redirect staging/extraction.
     symlink_root = os.path.join(work, "symlink-root")
     victim = os.path.join(work, "victim")
