@@ -1,4 +1,5 @@
 #include "constraint.h"
+#include "http_limit.h"
 #include "version.h"
 
 #include <assert.h>
@@ -154,6 +155,19 @@ static void test_names() {
     }
 }
 
+static void test_http_archive_limit(void) {
+    const unsigned long long limit = PKG_HTTP_ARCHIVE_LIMIT;
+
+    assert(pkg_http_accept_body(0, 0));
+    assert(pkg_http_accept_body(0, limit));
+    assert(pkg_http_accept_body(limit, 0));
+    assert(!pkg_http_accept_body(0, limit + 1));
+    assert(!pkg_http_accept_body(limit, 1));
+    assert(!pkg_http_accept_body(limit + 1, 0));
+    assert(!pkg_http_accept_body(limit - 1, 2));
+    assert(pkg_http_accept_body(limit - 1, 1));
+}
+
 int main() {
     test_valid_versions();
     test_invalid_versions();
@@ -161,6 +175,8 @@ int main() {
     test_constraints();
     test_invalid_constraints();
     test_names();
+
+    test_http_archive_limit();
 
     return 0;
 }
