@@ -706,6 +706,10 @@ struct install_sink {
     struct pkg_tar                  tar;
 };
 
+static int validate_state_directories(const char* root, char* error, size_t error_size);
+static int create_staging(struct transaction* transaction, const char* root, char* error,
+                          size_t error_size);
+
 static int sink_abort(struct install_sink* sink) {
     // The failing helper already wrote the reason.
     sink->status = -1;
@@ -844,8 +848,8 @@ static int sink_end(void* context) {
             strcmp(sink->manifest.version, sink->plan->version->version) != 0)
             return sink_fail(sink, "manifest identity does not match the index");
 
-        if (pkg_store_mkdirs(sink->transaction->staging, sink->error, sink->error_size) !=
-            0)
+        if (create_staging(sink->transaction, sink->transaction->context->store.root,
+                           sink->error, sink->error_size) != 0)
             return sink_abort(sink);
 
         sink->have_manifest = 1;
@@ -1137,6 +1141,54 @@ static void finish_install(struct install_sink* sink, struct transaction* transa
     remove_tree(transaction->staging);
 }
 
+/// Reject a pre-created staging parent that is a symlink (or anything that is
+/// not a directory).  pkg_store_mkdirs() accepts EEXIST for every component,
+/// so without this an attacker could redirect package writes outside the root.
+static int validate_state_directories(const char* root, char* error, size_t error_size) {
+    char state[PKG_STORE_PATH_MAX];
+    char temporary[PKG_STORE_PATH_MAX];
+
+    if (snprintf(state, sizeof state, "%s/.pkg", root) >= (int) sizeof state ||
+        snprintf(temporary, sizeof temporary, "%s/.pkg/tmp", root) >=
+            (int) sizeof temporary)
+        return fail(error, error_size, "state directory path is too long");
+
+    if (mkdir(state, 0755) != 0 && errno != EEXIST)
+        return fail(error, error_size, "cannot create the state directory");
+
+    struct stat info;
+
+    if (lstat(state, &info) != 0 || !S_ISDIR(info.st_mode))
+        return fail(error, error_size, "the state directory is not a directory");
+
+    if (mkdir(temporary, 0755) != 0 && errno != EEXIST)
+        return fail(error, error_size, "cannot create the temporary directory");
+
+    if (lstat(temporary, &info) != 0 || !S_ISDIR(info.st_mode))
+        return fail(error, error_size, "the temporary directory is not a directory");
+
+    return 0;
+}
+
+/// Create an unpredictable staging directory under the verified temporary
+/// parent.  mkdtemp() fails instead of following a pre-created entry.
+static int create_staging(struct transaction* transaction, const char* root, char* error,
+                          size_t error_size) {
+    char pattern[PKG_STORE_PATH_MAX];
+
+    if (snprintf(pattern, sizeof pattern, "%s/.pkg/tmp/stage-XXXXXX", root) >=
+        (int) sizeof pattern)
+        return fail(error, error_size, "state directory path is too long");
+
+    char* created = mkdtemp(pattern);
+    if (created == NULL)
+        return fail(error, error_size, "cannot create the staging directory");
+
+    snprintf(transaction->staging, sizeof transaction->staging, "%s", created);
+
+    return 0;
+}
+
 static int install_one(struct pkg_context* context, const struct plan_entry* entry,
                        int explicit, char* error, size_t error_size) {
     char archive_url[PKG_STORE_PATH_MAX];
@@ -1154,8 +1206,9 @@ static int install_one(struct pkg_context* context, const struct plan_entry* ent
 
     snprintf(transaction.archive, sizeof transaction.archive, "%s/.pkg/tmp/%s-%s.tar.gz",
              context->store.root, entry->package->name, entry->version->version);
-    snprintf(transaction.staging, sizeof transaction.staging, "%s/.pkg/tmp/stage-%ld",
-             context->store.root, (long) getpid());
+
+    if (validate_state_directories(context->store.root, error, error_size) != 0)
+        return -1;
 
     if (pkg_store_fetch(archive_url, transaction.archive, error, error_size) != 0)
         return -1;
