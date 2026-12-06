@@ -1,3 +1,4 @@
+#include "http_limit.h"
 #include "pkg.h"
 #include <curl/curl.h>
 
@@ -6,8 +7,10 @@
 #include <string.h>
 
 struct sink {
-    FILE* file;
-    int   failed;
+    FILE*              file;
+    unsigned long long received;
+    int                failed;
+    int                too_large;
 };
 
 static size_t write_body(char* data, size_t size, size_t count, void* context) {
@@ -20,6 +23,15 @@ static size_t write_body(char* data, size_t size, size_t count, void* context) {
 
     if (sink->failed || bytes == 0)
         return 0;
+
+    if (!pkg_http_accept_body(sink->received, bytes)) {
+        sink->failed    = 1;
+        sink->too_large = 1;
+
+        return 0;
+    }
+
+    sink->received += bytes;
 
     written = fwrite(data, 1, bytes, sink->file);
     if (written != bytes) {
@@ -83,8 +95,10 @@ int pkg_fetch(const char* url, const char* path, char* error, size_t error_size)
         return -1;
     }
 
-    sink.file   = file;
-    sink.failed = 0;
+    sink.file      = file;
+    sink.received  = 0;
+    sink.failed    = 0;
+    sink.too_large = 0;
 
     curl_easy_setopt(curl, CURLOPT_URL, url);
     curl_easy_setopt(curl, CURLOPT_WRITEFUNCTION, write_body);
@@ -100,6 +114,8 @@ int pkg_fetch(const char* url, const char* path, char* error, size_t error_size)
     curl_easy_setopt(curl, CURLOPT_LOW_SPEED_LIMIT, 1L);
     curl_easy_setopt(curl, CURLOPT_LOW_SPEED_TIME, 30L);
     curl_easy_setopt(curl, CURLOPT_USERAGENT, "astia-pkg/0");
+    curl_easy_setopt(curl, CURLOPT_MAXFILESIZE_LARGE,
+                     (curl_off_t) PKG_HTTP_ARCHIVE_LIMIT);
 
     result = curl_easy_perform(curl);
 
@@ -119,7 +135,9 @@ int pkg_fetch(const char* url, const char* path, char* error, size_t error_size)
     if (sink.failed) {
         remove(path);
 
-        set_error(error, error_size, "failed to write the downloaded body");
+        set_error(error, error_size,
+                  sink.too_large ? "archive exceeds the 256 MiB download limit"
+                                 : "failed to write the downloaded body");
 
         return -1;
     }
