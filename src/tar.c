@@ -125,7 +125,7 @@ static int parse_pax(const char* buffer, size_t size, char* path, size_t path_ca
             ++digits;
         }
 
-        if (digits == 0 || record == 0 || offset + record > size)
+        if (digits == 0 || record == 0 || record > size - offset)
             return fail(error, error_size, "malformed PAX record");
 
         const char* body = buffer + offset + digits;
@@ -134,6 +134,11 @@ static int parse_pax(const char* buffer, size_t size, char* path, size_t path_ca
             return fail(error, error_size, "malformed PAX record");
 
         ++body;
+
+        // The record must also hold the space, at least one byte of payload
+        // and the newline.  Without this the subtraction below wraps.
+        if (record <= digits + 2)
+            return fail(error, error_size, "malformed PAX record");
 
         const char* newline = memchr(body, '\n', (size_t) record - digits - 1);
         if (newline == NULL)
