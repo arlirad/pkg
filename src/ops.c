@@ -1403,9 +1403,7 @@ int pkg_op_install(struct pkg_context* context, const char* name, const char* ve
 /* ---- remove ---------------------------------------------------------- */
 
 static int remove_files(struct pkg_context* context, const char* name, int purge,
-                        size_t error_size) {
-    (void) error_size;
-
+                        char* error, size_t error_size) {
     struct pkg_state* state = &context->state;
 
     size_t kept = 0;
@@ -1426,7 +1424,9 @@ static int remove_files(struct pkg_context* context, const char* name, int purge
 
         pkg_store_path(&context->store, record->path, target, sizeof target);
 
-        remove(target);
+        if (remove(target) != 0 && errno != ENOENT)
+            return fail(error, error_size, "cannot remove %s: %s", record->path,
+                        strerror(errno));
     }
 
     state->file_count = kept;
@@ -1447,7 +1447,7 @@ static int remove_package(struct pkg_context* context, const char* name, int pur
 
     snprintf(version, sizeof version, "%s", package->version);
 
-    if (remove_files(context, name, purge, error_size) != 0)
+    if (remove_files(context, name, purge, error, error_size) != 0)
         return -1;
 
     size_t kept = 0;
