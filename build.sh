@@ -49,7 +49,7 @@ for source in "$root"/src/*.c; do
         -DPKG_DEFAULT_ROOT='"/"' \
         -fno-stack-protector -fno-asynchronous-unwind-tables -mno-red-zone \
         -ftls-model=initial-exec -nostdinc -isystem "$resource_dir/include" \
-        -isystem "$sysroot/include" -isystem "$sysroot/lib/include" -I"$root/src" \
+        -isystem "$sysroot/lib/include" -I"$root/src" \
         -Wall -Wextra -Werror -c "$source" -o "$out/obj/$name.o"
 
     objects="$objects $out/obj/$name.o"
