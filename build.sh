@@ -10,7 +10,22 @@ root=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)
 sysroot=${ASTIA_SYSROOT:-/tmp/astia-zsh-build/sysroot}
 crt0=${ASTIA_CRT0:-/tmp/astia-zsh-build/astia/image/crt0.o}
 clang=${CLANG:-clang}
-target=x86_64-unknown-elf
+arch=${ASTIA_ARCH:-x86_64}
+case "$arch" in
+    x86_64)
+        target=${ASTIA_TARGET:-x86_64-unknown-elf}
+        arch_flags=-mno-red-zone
+        builtins_glob=libclang_rt.builtins-x86_64.a
+        link_flags=
+        ;;
+    aarch64)
+        target=${ASTIA_TARGET:-aarch64-unknown-elf}
+        arch_flags="-mno-outline-atomics -mstrict-align"
+        builtins_glob=libclang_rt.builtins-aarch64.a
+        link_flags=-fuse-ld=lld
+        ;;
+    *) echo "pkg: unknown ASTIA_ARCH '$arch'" >&2; exit 1 ;;
+esac
 out=${PKG_BUILD:-$root/build}
 jobs=${JOBS:-$(getconf _NPROCESSORS_ONLN 2>/dev/null || echo 1)}
 
@@ -32,7 +47,14 @@ if [ ! -f "$crt0" ]; then
 fi
 
 resource_dir=$("$clang" --target="$target" -print-resource-dir)
-builtins=$resource_dir/lib/linux/libclang_rt.builtins-x86_64.a
+builtins=$(find "$resource_dir" -name "$builtins_glob" -print -quit 2>/dev/null || true)
+if [ -z "$builtins" ] && [ "$arch" = aarch64 ]; then
+    builtins=$(aarch64-linux-gnu-gcc -print-libgcc-file-name)
+fi
+if [ -z "$builtins" ]; then
+    echo "pkg: compiler builtins not found" >&2
+    exit 1
+fi
 
 mkdir -p "$out/obj" "$out/bin"
 
@@ -47,7 +69,7 @@ for source in "$root"/src/*.c; do
 
     "$clang" --target="$target" -ffreestanding -fno-builtin -fPIE \
         -DPKG_DEFAULT_ROOT='"/"' \
-        -fno-stack-protector -fno-asynchronous-unwind-tables -mno-red-zone \
+        -fno-stack-protector -fno-asynchronous-unwind-tables $arch_flags \
         -ftls-model=initial-exec -nostdinc -isystem "$resource_dir/include" \
         -isystem "$sysroot/lib/include" -isystem "$sysroot/include" -I"$root/src" \
         -Wall -Wextra -Werror -c "$source" -o "$out/obj/$name.o"
@@ -56,7 +78,7 @@ for source in "$root"/src/*.c; do
 done
 
 # shellcheck disable=SC2086
-"$clang" --target="$target" -nostdlib -Wl,-Bdynamic -Wl,-pie -Wl,-e,_start \
+"$clang" $link_flags --target="$target" -nostdlib -Wl,-Bdynamic -Wl,-pie -Wl,-e,_start \
     -Wl,--dynamic-linker=/lib/ld.astia.so -Wl,-rpath-link,"$sysroot/lib" \
     -o "$out/bin/pkg" "$crt0" $objects "$sysroot/lib/libsqlite3.a" \
     "$sysroot/lib/libc.so" \
