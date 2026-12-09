@@ -413,6 +413,33 @@ def main():
     check(not os.path.exists(os.path.join(victim, "share", "group-one.txt")),
           "package contents were written through the symlinked staging parent")
 
+    # Upgrading a package replaces its files.  The staging directory holds
+    # the new file, so it must not double as the backup location for the old
+    # one: the backup rename would restore the old file over the new.
+    upgrade_root = os.path.join(work, "upgrade-root")
+    os.makedirs(upgrade_root)
+    upgrade_packages = [
+        ("tool", "1.0.0",
+         build_package(repo, "tool", "1.0.0", [("bin/tool", b"one\n")])),
+    ]
+    write_index(repo, upgrade_packages)
+    result = run(upgrade_root, "--config", config, "--arch", ARCH, "-s", "--repo",
+                 "local")
+    check(result.returncode == 0, f"upgrade sync failed: {result.stderr}")
+    result = run(upgrade_root, "-i", "tool")
+    check(result.returncode == 0, f"tool install failed: {result.stderr}")
+    upgrade_packages.append(
+        ("tool", "2.0.0",
+         build_package(repo, "tool", "2.0.0", [("bin/tool", b"two\n")])))
+    write_index(repo, upgrade_packages)
+    result = run(upgrade_root, "--config", config, "--arch", ARCH, "-s", "--repo",
+                 "local")
+    check(result.returncode == 0, f"upgrade sync failed: {result.stderr}")
+    result = run(upgrade_root, "-i", "tool", "2.0.0")
+    check(result.returncode == 0, f"tool upgrade failed: {result.stderr}")
+    with open(os.path.join(upgrade_root, "bin/tool"), encoding="utf-8") as handle:
+        check(handle.read() == "two\n", "upgrade kept the old file content")
+
     print("e2e: ok")
     shutil.rmtree(work)
 
