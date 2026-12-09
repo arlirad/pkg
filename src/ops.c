@@ -910,10 +910,11 @@ static void rollback(struct transaction* transaction) {
 
     for (size_t index = 0; index < transaction->backed_count; ++index) {
         char source[PKG_STORE_PATH_MAX];
+        char backup_root[PKG_STORE_PATH_MAX];
         char target[PKG_STORE_PATH_MAX];
 
-        pkg_store_join(transaction->staging, transaction->backed[index], source,
-                       sizeof source);
+        pkg_store_join(transaction->staging, "backup", backup_root, sizeof backup_root);
+        pkg_store_join(backup_root, transaction->backed[index], source, sizeof source);
         pkg_store_path(&transaction->context->store, transaction->backed[index], target,
                        sizeof target);
 
@@ -999,9 +1000,15 @@ static int commit(struct transaction* transaction, const struct pkg_manifest* ma
         }
 
         if (exists) {
+            char backup_root[PKG_STORE_PATH_MAX];
             char backup[PKG_STORE_PATH_MAX];
 
-            pkg_store_join(transaction->staging, file->path, backup, sizeof backup);
+            // Backups live in their own subtree: the staging path still holds
+            // the new file, so using it as the backup name would restore the
+            // old file over the new one.
+            pkg_store_join(transaction->staging, "backup", backup_root,
+                           sizeof backup_root);
+            pkg_store_join(backup_root, file->path, backup, sizeof backup);
 
             char backup_dir[PKG_STORE_PATH_MAX];
 
