@@ -59,7 +59,7 @@ jobs:
             -DCMAKE_EXE_LINKER_FLAGS=-fuse-ld=lld
 
       - name: Build
-        run: cmake --build build --parallel 4 --target pkg_host pkg_core_test pkg_sha256_test pkg_inflate_test pkg_tar_test pkg_data_test pkg_cli_parser
+        run: cmake --build build --parallel 4 --target pkg_host pkg_core_test pkg_sha256_test pkg_inflate_test pkg_tar_test pkg_data_test pkg_hooks_test pkg_cli_parser
 
       - name: Test
         run: ctest --test-dir build -R "^pkg_" --output-on-failure

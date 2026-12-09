@@ -13,6 +13,7 @@ struct pkg_command {
     const char*  config;
     int          purge;
     int          keep_deps;
+    int          no_hooks;
     int          operand_count;
     char* const* operands;
 };
