@@ -103,6 +103,17 @@ int main(int argc, char** argv) {
         fprintf(stderr, "pkg: error: %s is not implemented\n", command.operation);
     }
 
+    const int installish = strcmp(command.operation, "install") == 0 ||
+                           strcmp(command.operation, "sync-install") == 0 ||
+                           strcmp(command.operation, "upgrade") == 0 ||
+                           strcmp(command.operation, "sync-upgrade") == 0;
+
+    if (status == 0 && installish && !command.no_hooks) {
+        if (pkg_hooks_run(&context, context.changed_upgrade != 0 ? "upgrade" : "install",
+                          error, sizeof error) != 0)
+            status = 1;
+    }
+
     if (status != 0 && error[0] != '\0')
         fprintf(stderr, "pkg: error: %s\n", error);
 

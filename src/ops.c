@@ -1209,6 +1209,9 @@ static int install_one(struct pkg_context* context, const struct plan_entry* ent
     struct transaction  transaction = {0};
     struct install_sink sink        = {0};
 
+    const int was_installed =
+        pkg_state_find(&context->state, entry->package->name) != NULL;
+
     transaction.context = context;
 
     snprintf(transaction.archive, sizeof transaction.archive, "%s/.pkg/tmp/%s-%s.tar.gz",
@@ -1306,6 +1309,7 @@ static int install_one(struct pkg_context* context, const struct plan_entry* ent
         goto rollback;
 
     finish_install(&sink, &transaction);
+    pkg_hooks_record(context, entry->package->name, was_installed);
 
     return 0;
 

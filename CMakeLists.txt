@@ -14,7 +14,7 @@ if(ASTIA_BUILD_TESTS)
             src/index.c src/state.c src/state_json.c src/config.c)
 
     set(PKG_BINARY_SOURCES src/main.c src/cli.c src/http.c src/store.c src/ops.c
-        src/accounts.c)
+        src/hooks.c src/accounts.c)
 
     add_executable(pkg_core_test tests/core_test.c ${PKG_CORE_SOURCES})
     target_include_directories(pkg_core_test PRIVATE src)
@@ -43,6 +43,13 @@ if(ASTIA_BUILD_TESTS)
     astia_apply_host_sanitizers(pkg_tar_test)
     add_test(NAME pkg_tar_test COMMAND pkg_tar_test)
     astia_add_test_label(pkg_tar_test "pkg;host;deterministic")
+
+    add_executable(pkg_hooks_test tests/hooks_test.c ${PKG_CORE_SOURCES} src/hooks.c)
+    target_include_directories(pkg_hooks_test PRIVATE src)
+    target_link_libraries(pkg_hooks_test PRIVATE SQLite::SQLite3)
+    astia_apply_host_sanitizers(pkg_hooks_test)
+    add_test(NAME pkg_hooks_test COMMAND pkg_hooks_test)
+    astia_add_test_label(pkg_hooks_test "pkg;host;deterministic")
 
     add_executable(pkg_data_test tests/data_test.c ${PKG_CORE_SOURCES})
     target_include_directories(pkg_data_test PRIVATE src)

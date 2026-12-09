@@ -22,7 +22,8 @@ static const char usage_text[] =
     "                           with install and upgrade\n"
     "\n"
     "Options:\n"
-    "  --root DIR               package root (default: /)\n"
+    "  --root DIR               package root (default: /)\n  --no-hooks               do "
+    "not run /etc/pkg/hooks after install/upgrade\n"
     "  --repo URL|DIR           repository (default: the first /etc/pkg.yaml "
     "entry)\n"
     "  --arch ARCH              target CPU architecture\n"
@@ -186,6 +187,7 @@ int pkg_parse_cli(int argc, char** argv, struct pkg_command* out) {
 
     int      purge      = 0;
     int      keep_deps  = 0;
+    int      no_hooks   = 0;
     unsigned actions    = 0;
     int      ends       = 0;
     int      help       = 0;
@@ -237,6 +239,12 @@ int pkg_parse_cli(int argc, char** argv, struct pkg_command* out) {
 
             if (equal == NULL && strcmp(value, "--keep-deps") == 0) {
                 keep_deps = 1;
+
+                continue;
+            }
+
+            if (equal == NULL && strcmp(value, "--no-hooks") == 0) {
+                no_hooks = 1;
 
                 continue;
             }
@@ -337,6 +345,7 @@ int pkg_parse_cli(int argc, char** argv, struct pkg_command* out) {
         out->config        = NULL;
         out->purge         = 0;
         out->keep_deps     = 0;
+        out->no_hooks      = 0;
         out->operand_count = 0;
         out->operands      = NULL;
 
@@ -382,6 +391,7 @@ int pkg_parse_cli(int argc, char** argv, struct pkg_command* out) {
     out->config        = config;
     out->purge         = purge;
     out->keep_deps     = keep_deps;
+    out->no_hooks      = no_hooks;
     out->operand_count = operand_count;
     out->operands      = operands;
 

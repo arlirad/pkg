@@ -157,6 +157,33 @@ state, so removing a package leaves the directories it created in place.
 Package scripts are never executed. Dependencies are validated as metadata but
 installation is deferred when a non-empty dependency list is encountered.
 
+## Hooks
+
+Administrators can run commands after a successful install or upgrade from
+`/etc/pkg/hooks/*.yaml`:
+
+```yaml
+description: "Rebuild the initrd"
+command: "mkinitrd"
+on:
+  - kernel
+  - "path:/mod"
+```
+
+- Files run in file-name order, once per `pkg` invocation, after the
+  transaction is committed.
+- An `on` entry matches a changed package name; `path:<dir>` matches any
+  changed package that owns an installed file under that directory.
+- The command sees `PKG_HOOK_PACKAGES` and `PKG_HOOK_ACTION` (`install` or
+  `upgrade`). `PKG_HOOKS=0` is set while it runs, so a hook cannot recurse.
+- A failing hook does not roll the packages back: `pkg` reports it and exits
+  non-zero.
+- Hooks only run when the package root is `/` (never for `--root` image
+  builds) and can be disabled with `--no-hooks` or `PKG_HOOKS=0`.
+
+These are administrator hooks, not package scripts: an archive still cannot
+run anything.
+
 ## Trust and transactions
 
 This MVP uses a local unsigned index and package digests. HTTPS protects
