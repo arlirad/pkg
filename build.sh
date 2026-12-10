@@ -41,6 +41,10 @@ if [ ! -f "$sysroot/lib/libsqlite3.a" ]; then
     echo "pkg: libsqlite3.a missing from the sysroot: $sysroot/lib" >&2
     exit 1
 fi
+if [ ! -f "$sysroot/lib/libastiautils.so.1" ]; then
+    echo "pkg: libastiautils.so.1 missing from the sysroot: $sysroot/lib" >&2
+    exit 1
+fi
 if [ ! -f "$crt0" ]; then
     echo "pkg: Astia crt0 missing: $crt0" >&2
     exit 1
@@ -68,7 +72,7 @@ for source in "$root"/src/*.c; do
     fi
 
     "$clang" --target="$target" -ffreestanding -fno-builtin -fPIE \
-        -DPKG_DEFAULT_ROOT='"/"' \
+        -DPKG_DEFAULT_ROOT='"/"' -DPKG_ASTIAUTILS=1 \
         -fno-stack-protector -fno-asynchronous-unwind-tables $arch_flags \
         -ftls-model=initial-exec -nostdinc -isystem "$resource_dir/include" \
         -isystem "$sysroot/lib/include" -isystem "$sysroot/include" -I"$root/src" \
@@ -81,7 +85,7 @@ done
 "$clang" $link_flags --target="$target" -nostdlib -Wl,-Bdynamic -Wl,-pie -Wl,-e,_start \
     -Wl,--dynamic-linker=/lib/ld.astia.so -Wl,-rpath-link,"$sysroot/lib" \
     -o "$out/bin/pkg" "$crt0" $objects "$sysroot/lib/libsqlite3.a" \
-    "$sysroot/lib/libc.so" \
+    "$sysroot/lib/libastiautils.so.1" "$sysroot/lib/libc.so" \
     -L"$sysroot/lib" -lcurl "$sysroot/lib/libmbedtls.so" \
     "$sysroot/lib/libmbedx509.so" "$sysroot/lib/libmbedcrypto.so" "$builtins"
 
