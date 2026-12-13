@@ -123,14 +123,14 @@ int pkg_store_open(struct pkg_store* store, const char* root, char* error,
 
     char state_dir[PKG_STORE_PATH_MAX];
 
-    pkg_store_path(store, ".pkg", state_dir, sizeof state_dir);
+    pkg_store_path(store, "var/pkg", state_dir, sizeof state_dir);
 
     if (pkg_store_mkdirs(state_dir, error, error_size) != 0)
         return -1;
 
     char temporary[PKG_STORE_PATH_MAX];
 
-    pkg_store_path(store, ".pkg/tmp", temporary, sizeof temporary);
+    pkg_store_path(store, "var/pkg/tmp", temporary, sizeof temporary);
 
     if (pkg_store_mkdirs(temporary, error, error_size) != 0)
         return -1;

@@ -9,7 +9,7 @@ struct pkg_store {
     char pkg[PKG_STORE_PATH_MAX];
 };
 
-/// Prepare `<root>/.pkg` (cache, tmp) and `<root>/var` (state) and record
+/// Prepare `<root>/var/pkg` (state, cache, tmp) and record
 /// the canonical root.
 int pkg_store_open(struct pkg_store* store, const char* root, char* error,
                    size_t error_size);

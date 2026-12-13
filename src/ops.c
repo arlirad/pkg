@@ -199,22 +199,22 @@ static int write_text(const char* path, const char* text, size_t length, char* e
 }
 
 static void state_path(const struct pkg_context* context, char* out, size_t capacity) {
-    pkg_store_path(&context->store, "var/pkg.db", out, capacity);
+    pkg_store_path(&context->store, "var/pkg/db.db", out, capacity);
 }
 
 static void legacy_state_path(const struct pkg_context* context, char* out,
                               size_t capacity) {
-    pkg_store_path(&context->store, ".pkg/state.json", out, capacity);
+    pkg_store_path(&context->store, "var/pkg/state.json", out, capacity);
 }
 
 static void index_cache_path(const struct pkg_context* context, char* out,
                              size_t capacity) {
-    pkg_store_path(&context->store, ".pkg/index.json", out, capacity);
+    pkg_store_path(&context->store, "var/pkg/index.json", out, capacity);
 }
 
 static void index_repo_path(const struct pkg_context* context, char* out,
                             size_t capacity) {
-    pkg_store_path(&context->store, ".pkg/index.repo", out, capacity);
+    pkg_store_path(&context->store, "var/pkg/index.repo", out, capacity);
 }
 
 static int load_index(struct pkg_context* context, char* error, size_t error_size) {
@@ -411,7 +411,7 @@ static int sync_one(struct pkg_context* context, const char* repository, const c
 
     char temporary[PKG_STORE_PATH_MAX];
 
-    pkg_store_path(&context->store, ".pkg/tmp/index.json.new", temporary,
+    pkg_store_path(&context->store, "var/pkg/tmp/index.json.new", temporary,
                    sizeof temporary);
 
     if (pkg_store_fetch(url, temporary, error, error_size) != 0)
@@ -556,7 +556,7 @@ int pkg_op_sync(struct pkg_context* context, const char* repo, const char* arch,
 
     char temporary[PKG_STORE_PATH_MAX];
 
-    pkg_store_path(&context->store, ".pkg/tmp/index.json.new", temporary,
+    pkg_store_path(&context->store, "var/pkg/tmp/index.json.new", temporary,
                    sizeof temporary);
 
     if (pkg_index_write(&merged, temporary, error, error_size) != 0) {
@@ -1155,8 +1155,8 @@ static int validate_state_directories(const char* root, char* error, size_t erro
     char state[PKG_STORE_PATH_MAX];
     char temporary[PKG_STORE_PATH_MAX];
 
-    if (snprintf(state, sizeof state, "%s/.pkg", root) >= (int) sizeof state ||
-        snprintf(temporary, sizeof temporary, "%s/.pkg/tmp", root) >=
+    if (snprintf(state, sizeof state, "%s/var/pkg", root) >= (int) sizeof state ||
+        snprintf(temporary, sizeof temporary, "%s/var/pkg/tmp", root) >=
             (int) sizeof temporary)
         return fail(error, error_size, "state directory path is too long");
 
@@ -1183,7 +1183,7 @@ static int create_staging(struct transaction* transaction, const char* root, cha
                           size_t error_size) {
     char pattern[PKG_STORE_PATH_MAX];
 
-    if (snprintf(pattern, sizeof pattern, "%s/.pkg/tmp/stage-XXXXXX", root) >=
+    if (snprintf(pattern, sizeof pattern, "%s/var/pkg/tmp/stage-XXXXXX", root) >=
         (int) sizeof pattern)
         return fail(error, error_size, "state directory path is too long");
 
@@ -1214,8 +1214,9 @@ static int install_one(struct pkg_context* context, const struct plan_entry* ent
 
     transaction.context = context;
 
-    snprintf(transaction.archive, sizeof transaction.archive, "%s/.pkg/tmp/%s-%s.tar.gz",
-             context->store.root, entry->package->name, entry->version->version);
+    snprintf(transaction.archive, sizeof transaction.archive,
+             "%s/var/pkg/tmp/%s-%s.tar.gz", context->store.root, entry->package->name,
+             entry->version->version);
 
     if (validate_state_directories(context->store.root, error, error_size) != 0)
         return -1;
