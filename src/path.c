@@ -72,11 +72,8 @@ int pkg_path_normalize(const char* input, char* out, size_t capacity, char* erro
     if (used == 0)
         return fail(error, error_size, "empty path");
 
-    if (strncmp(out, ".pkg", 4) == 0 && (out[4] == '\0' || out[4] == '/'))
-        return fail(error, error_size, "the .pkg namespace is reserved");
-
-    if (strncmp(out, "var/pkg.db", 10) == 0 && (out[10] == '\0' || out[10] == '.'))
-        return fail(error, error_size, "the package state path is reserved");
+    if (strncmp(out, "var/pkg", 7) == 0 && (out[7] == '\0' || out[7] == '/'))
+        return fail(error, error_size, "the package state namespace is reserved");
 
     return 0;
 }

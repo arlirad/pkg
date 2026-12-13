@@ -170,14 +170,14 @@ class PackageManagerTest(unittest.TestCase):
             self.assertEqual(result.returncode, 0, result.stderr)
         result = self.run_pkg("-i", "hello")
         self.assertEqual(result.returncode, 0, result.stderr)
-        return json.loads((self.root / ".pkg/state.json").read_text())
+        return json.loads((self.root / "var/pkg/state.json").read_text())
 
     def make_crash_transaction(self):
         self.sync_package()
         self.assertEqual(self.run_pkg("-i", "hello").returncode, 0)
         self.assertEqual(self.run_pkg("status").returncode, 0)
-        state = json.loads((self.root / ".pkg/state.json").read_text())
-        transaction = self.root / ".pkg/.txn-crash"
+        state = json.loads((self.root / "var/pkg/state.json").read_text())
+        transaction = self.root / "var/pkg/.txn-crash"
         backup = transaction / "backup"
         backup.mkdir(parents=True)
         target = self.root / "bin/hello"
@@ -344,7 +344,7 @@ class PackageManagerTest(unittest.TestCase):
 
     def test_malformed_and_atomic_sync(self):
         self.sync_package()
-        cached = self.root / ".pkg/cache.json"
+        cached = self.root / "var/pkg/cache.json"
         old = cached.read_bytes()
         (self.repo / "index.json").write_text("{", encoding="utf-8")
         result = self.run_pkg("-s", "--repo", str(self.repo))
@@ -363,7 +363,7 @@ class PackageManagerTest(unittest.TestCase):
                 self.assertEqual(result.returncode, 0, result.stderr)
 
     def test_state_file_content_is_classified_structurally(self):
-        internal = self.root / ".pkg"
+        internal = self.root / "var/pkg"
         internal.mkdir(parents=True, mode=0o700)
         os.chmod(internal, 0o700)
         state_file = internal / "state.json"
@@ -387,7 +387,7 @@ class PackageManagerTest(unittest.TestCase):
                         self.assertIn(error, result.stderr)
 
     def test_corrupt_state_file_fails_cleanly_and_is_preserved(self):
-        internal = self.root / ".pkg"
+        internal = self.root / "var/pkg"
         internal.mkdir(parents=True, mode=0o700)
         os.chmod(internal, 0o700)
         state_file = internal / "state.json"
@@ -418,7 +418,7 @@ class PackageManagerTest(unittest.TestCase):
                 self.assertFalse((internal / "state.json.corrupt").exists())
 
     def test_valid_state_with_installed_record_loads(self):
-        internal = self.root / ".pkg"
+        internal = self.root / "var/pkg"
         internal.mkdir(parents=True, mode=0o700)
         os.chmod(internal, 0o700)
         state = {
@@ -439,7 +439,7 @@ class PackageManagerTest(unittest.TestCase):
         self.assertEqual(result.stdout.strip(), "hello 1.0.0")
 
     def test_corrupt_transaction_journal_fails_cleanly_and_is_preserved(self):
-        internal = self.root / ".pkg"
+        internal = self.root / "var/pkg"
         internal.mkdir(parents=True, mode=0o700)
         os.chmod(internal, 0o700)
         transaction = internal / ".txn-corrupt"
@@ -473,7 +473,7 @@ class PackageManagerTest(unittest.TestCase):
                 self.assertTrue(transaction.exists())
 
     def test_unreadable_state_file_fails_closed(self):
-        internal = self.root / ".pkg"
+        internal = self.root / "var/pkg"
         internal.mkdir(parents=True, mode=0o700)
         os.chmod(internal, 0o700)
         state_file = internal / "state.json"
@@ -535,7 +535,7 @@ class PackageManagerTest(unittest.TestCase):
         self.assertIn("targets aarch64", result.stderr)
 
     def test_architecture_configuration_waits_for_lock(self):
-        internal = self.root / ".pkg"
+        internal = self.root / "var/pkg"
         internal.mkdir(parents=True, mode=0o700)
         os.chmod(internal, 0o700)
         config = internal / "config.json"
@@ -557,7 +557,7 @@ class PackageManagerTest(unittest.TestCase):
             self.assertNotEqual(process.returncode, 0)
             self.assertIn("no synced repository", stderr)
             self.assertEqual(json.loads(config.read_text())["architecture"], "aarch64")
-            self.assertFalse((self.root / ".pkg/state.json").exists())
+            self.assertFalse((self.root / "var/pkg/state.json").exists())
         finally:
             if process is not None and process.poll() is None:
                 process.kill()
@@ -567,15 +567,15 @@ class PackageManagerTest(unittest.TestCase):
         module = load_pkg_module()
         self.sync_package()
         self.assertEqual(self.run_pkg("--arch", "x86_64", "install", "hello").returncode, 0)
-        config = self.root / ".pkg/config.json"
+        config = self.root / "var/pkg/config.json"
         config.write_text(json.dumps({"schema": 1, "architecture": "aarch64"}))
-        state_before = (self.root / ".pkg/state.json").read_bytes()
+        state_before = (self.root / "var/pkg/state.json").read_bytes()
         state = module.State(self.root)
         with state.lock():
             with self.assertRaises(module.PkgError):
                 module.install_locked(state, "hello", None, "x86_64")
         self.assertEqual(json.loads(config.read_text())["architecture"], "aarch64")
-        self.assertEqual((self.root / ".pkg/state.json").read_bytes(), state_before)
+        self.assertEqual((self.root / "var/pkg/state.json").read_bytes(), state_before)
         self.assertEqual((self.root / "bin/hello").read_text(), "hello 1.0.0\n")
 
     def test_incompatible_architecture_is_rejected(self):
@@ -687,7 +687,7 @@ class PackageManagerTest(unittest.TestCase):
                 result = self.run_pkg("remove", "--", name)
                 self.assertEqual(result.returncode, 0, result.stderr)
                 self.assertFalse((self.root / "bin" / name).exists())
-        state = json.loads((self.root / ".pkg/state.json").read_text())
+        state = json.loads((self.root / "var/pkg/state.json").read_text())
         self.assertEqual(state["installed"], {})
 
     def test_operation_name_without_separator_stays_an_operation(self):
@@ -741,7 +741,7 @@ class PackageManagerTest(unittest.TestCase):
         result = self.run_pkg("list")
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertEqual(target.read_text(), "hello 1.0.0\n")
-        self.assertEqual(json.loads((self.root / ".pkg/state.json").read_text()), state)
+        self.assertEqual(json.loads((self.root / "var/pkg/state.json").read_text()), state)
         self.assertFalse(transaction.exists())
 
     def test_recovery_restore_failure_preserves_journal(self):
@@ -752,7 +752,7 @@ class PackageManagerTest(unittest.TestCase):
         self.assertTrue((transaction / "journal.json").exists())
         self.assertTrue((backup / "0").exists())
         self.assertFalse(target.exists())
-        self.assertEqual(json.loads((self.root / ".pkg/state.json").read_text()), state)
+        self.assertEqual(json.loads((self.root / "var/pkg/state.json").read_text()), state)
         result = self.run_pkg("status")
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertEqual(target.read_text(), "hello 1.0.0\n")
@@ -766,7 +766,7 @@ class PackageManagerTest(unittest.TestCase):
         self.assertTrue((transaction / "journal.json").exists())
         self.assertTrue(target.exists())
         self.assertEqual(target.read_text(), "hello 1.0.0\n")
-        self.assertEqual(json.loads((self.root / ".pkg/state.json").read_text()), state)
+        self.assertEqual(json.loads((self.root / "var/pkg/state.json").read_text()), state)
         result = self.run_pkg("status")
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertFalse(transaction.exists())
@@ -777,30 +777,30 @@ class PackageManagerTest(unittest.TestCase):
         self.assertNotEqual(result.returncode, 0)
         self.assertIn("injected state commit fsync failure", result.stderr)
         self.assertFalse((self.root / "bin/hello").exists())
-        self.assertFalse((self.root / ".pkg/state.json").exists())
-        self.assertFalse(list((self.root / ".pkg").glob(".txn-*")))
+        self.assertFalse((self.root / "var/pkg/state.json").exists())
+        self.assertFalse(list((self.root / "var/pkg").glob(".txn-*")))
 
     def test_install_commit_fsync_failure_keeps_old_state_and_files(self):
         one = package_entry(self.repo, "hello", "1.0.0")
         write_index(self.repo, {"hello": {"versions": {"1.0.0": one}}})
         self.assertEqual(self.run_pkg("sync", "--repo", str(self.repo)).returncode, 0)
         self.assertEqual(self.run_pkg("-i", "hello").returncode, 0)
-        state_before = (self.root / ".pkg/state.json").read_bytes()
+        state_before = (self.root / "var/pkg/state.json").read_bytes()
         new = package_entry(self.repo, "hello", "2.0.0")
         write_index(self.repo, {"hello": {"versions": {"1.0.0": one, "2.0.0": new}}})
         self.assertEqual(self.run_pkg("sync", "--repo", str(self.repo)).returncode, 0)
         result = self.run_pkg("-i", "hello", "2.0.0", env={"PKG_TEST_FAIL_STATE_COMMIT_FSYNC": "1"})
         self.assertNotEqual(result.returncode, 0)
-        self.assertEqual((self.root / ".pkg/state.json").read_bytes(), state_before)
+        self.assertEqual((self.root / "var/pkg/state.json").read_bytes(), state_before)
         self.assertEqual((self.root / "bin/hello").read_text(), "hello 1.0.0\n")
-        self.assertFalse(list((self.root / ".pkg").glob(".txn-*")))
+        self.assertFalse(list((self.root / "var/pkg").glob(".txn-*")))
 
     def test_install_rollback_failure_is_reported_and_recoverable(self):
         one = package_entry(self.repo, "hello", "1.0.0")
         write_index(self.repo, {"hello": {"versions": {"1.0.0": one}}})
         self.assertEqual(self.run_pkg("sync", "--repo", str(self.repo)).returncode, 0)
         self.assertEqual(self.run_pkg("-i", "hello").returncode, 0)
-        state_before = (self.root / ".pkg/state.json").read_bytes()
+        state_before = (self.root / "var/pkg/state.json").read_bytes()
         new = package_entry(self.repo, "hello", "2.0.0")
         write_index(self.repo, {"hello": {"versions": {"1.0.0": one, "2.0.0": new}}})
         self.assertEqual(self.run_pkg("sync", "--repo", str(self.repo)).returncode, 0)
@@ -810,14 +810,14 @@ class PackageManagerTest(unittest.TestCase):
         )
         self.assertNotEqual(result.returncode, 0)
         self.assertIn("rollback failed and was retained for recovery", result.stderr)
-        self.assertEqual((self.root / ".pkg/state.json").read_bytes(), state_before)
+        self.assertEqual((self.root / "var/pkg/state.json").read_bytes(), state_before)
         self.assertFalse((self.root / "bin/hello").exists())
-        transactions = list((self.root / ".pkg").glob(".txn-*"))
+        transactions = list((self.root / "var/pkg").glob(".txn-*"))
         self.assertEqual(len(transactions), 1)
         self.assertTrue((transactions[0] / "journal.json").exists())
         result = self.run_pkg("status")
         self.assertEqual(result.returncode, 0, result.stderr)
-        self.assertEqual((self.root / ".pkg/state.json").read_bytes(), state_before)
+        self.assertEqual((self.root / "var/pkg/state.json").read_bytes(), state_before)
         self.assertEqual((self.root / "bin/hello").read_text(), "hello 1.0.0\n")
         self.assertFalse(transactions[0].exists())
 
@@ -833,22 +833,22 @@ class PackageManagerTest(unittest.TestCase):
         self.assertNotEqual(result.returncode, 0)
         self.assertFalse((self.root / "bin").exists())
         self.assertFalse((self.root / "empty").exists())
-        self.assertFalse((self.root / ".pkg/state.json").exists())
-        self.assertFalse(list((self.root / ".pkg").glob(".txn-*")))
+        self.assertFalse((self.root / "var/pkg/state.json").exists())
+        self.assertFalse(list((self.root / "var/pkg").glob(".txn-*")))
 
     def test_install_commits_state_and_files_together(self):
         self.sync_package()
         result = self.run_pkg("-i", "hello")
         self.assertEqual(result.returncode, 0, result.stderr)
-        state = json.loads((self.root / ".pkg/state.json").read_text())
+        state = json.loads((self.root / "var/pkg/state.json").read_text())
         self.assertEqual(state["installed"]["hello"]["version"], "1.0.0")
         self.assertEqual(state["owners"]["bin/hello"], "hello")
         self.assertEqual((self.root / "bin/hello").read_text(), "hello 1.0.0\n")
-        self.assertFalse(list((self.root / ".pkg").glob(".txn-*")))
+        self.assertFalse(list((self.root / "var/pkg").glob(".txn-*")))
         result = self.run_pkg("-i", "hello", "1.0.0")
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertIn("already installed", result.stdout)
-        self.assertEqual((self.root / ".pkg/state.json").read_text(), json.dumps(state, sort_keys=True, indent=2) + "\n")
+        self.assertEqual((self.root / "var/pkg/state.json").read_text(), json.dumps(state, sort_keys=True, indent=2) + "\n")
 
     def test_reinstall_repairs_modified_file(self):
         state = self.install_hello()
@@ -859,7 +859,7 @@ class PackageManagerTest(unittest.TestCase):
         self.assertIn("already installed", result.stdout)
         self.assertIn("repaired 1 file(s): bin/hello", result.stdout)
         self.assertEqual(target.read_text(), "hello 1.0.0\n")
-        self.assertEqual(json.loads((self.root / ".pkg/state.json").read_text()), state)
+        self.assertEqual(json.loads((self.root / "var/pkg/state.json").read_text()), state)
 
     def test_reinstall_restores_deleted_file(self):
         state = self.install_hello()
@@ -869,20 +869,20 @@ class PackageManagerTest(unittest.TestCase):
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertIn("repaired 1 file(s): bin/hello", result.stdout)
         self.assertEqual(target.read_text(), "hello 1.0.0\n")
-        self.assertEqual(json.loads((self.root / ".pkg/state.json").read_text()), state)
+        self.assertEqual(json.loads((self.root / "var/pkg/state.json").read_text()), state)
 
     def test_reinstall_unchanged_package_does_not_rewrite_files(self):
         state = self.install_hello()
         target = self.root / "bin/hello"
         before = target.stat()
-        state_before = (self.root / ".pkg/state.json").read_text()
+        state_before = (self.root / "var/pkg/state.json").read_text()
         result = self.run_pkg("-i", "hello")
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertIn("repaired 0 file(s)", result.stdout)
         after = target.stat()
         self.assertEqual(after.st_ino, before.st_ino)
         self.assertEqual(after.st_mtime_ns, before.st_mtime_ns)
-        self.assertEqual((self.root / ".pkg/state.json").read_text(), state_before)
+        self.assertEqual((self.root / "var/pkg/state.json").read_text(), state_before)
         self.assertEqual(json.loads(state_before), state)
 
     def test_reinstall_reports_only_hash_mismatched_files(self):
@@ -897,13 +897,13 @@ class PackageManagerTest(unittest.TestCase):
         self.assertNotIn("share/hello.txt", result.stdout)
         self.assertEqual(modified.read_text(), "hello 1.0.0\n")
         self.assertEqual(untouched.stat().st_ino, untouched_inode)
-        self.assertEqual(json.loads((self.root / ".pkg/state.json").read_text()), state)
+        self.assertEqual(json.loads((self.root / "var/pkg/state.json").read_text()), state)
 
     def test_recovery_rolls_back_uncommitted_repair(self):
         state = self.install_hello()
         target = self.root / "bin/hello"
         target.write_text("hello 9.9.9\n")
-        transaction = self.root / ".pkg/.txn-crash-repair"
+        transaction = self.root / "var/pkg/.txn-crash-repair"
         backup = transaction / "backup"
         backup.mkdir(parents=True)
         target.replace(backup / "0")
@@ -918,7 +918,7 @@ class PackageManagerTest(unittest.TestCase):
         result = self.run_pkg("status")
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertEqual(target.read_text(), "hello 9.9.9\n")
-        self.assertEqual(json.loads((self.root / ".pkg/state.json").read_text()), state)
+        self.assertEqual(json.loads((self.root / "var/pkg/state.json").read_text()), state)
         self.assertFalse(transaction.exists())
         result = self.run_pkg("-i", "hello")
         self.assertEqual(result.returncode, 0, result.stderr)
@@ -929,7 +929,7 @@ class PackageManagerTest(unittest.TestCase):
         state = self.install_hello()
         target = self.root / "bin/hello"
         target.write_text("hello 9.9.9\n")
-        transaction = self.root / ".pkg/.txn-crash-repair"
+        transaction = self.root / "var/pkg/.txn-crash-repair"
         backup = transaction / "backup"
         backup.mkdir(parents=True)
         target.replace(backup / "0")
@@ -946,14 +946,14 @@ class PackageManagerTest(unittest.TestCase):
         result = self.run_pkg("status")
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertEqual(target.read_text(), "hello 1.0.0\n")
-        self.assertEqual(json.loads((self.root / ".pkg/state.json").read_text()), state)
+        self.assertEqual(json.loads((self.root / "var/pkg/state.json").read_text()), state)
         self.assertFalse(transaction.exists())
 
     def test_crash_after_file_placement_rolls_back_state_and_files(self):
         self.sync_package()
         self.assertEqual(self.run_pkg("-i", "hello").returncode, 0)
-        state = json.loads((self.root / ".pkg/state.json").read_text())
-        transaction = self.root / ".pkg/.txn-crash-state"
+        state = json.loads((self.root / "var/pkg/state.json").read_text())
+        transaction = self.root / "var/pkg/.txn-crash-state"
         backup = transaction / "backup"
         backup.mkdir(parents=True)
         target = self.root / "bin/hello"
@@ -971,7 +971,7 @@ class PackageManagerTest(unittest.TestCase):
         result = self.run_pkg("status")
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertEqual((self.root / "bin/hello").read_text(), "hello 1.0.0\n")
-        self.assertEqual(json.loads((self.root / ".pkg/state.json").read_text()), state)
+        self.assertEqual(json.loads((self.root / "var/pkg/state.json").read_text()), state)
         self.assertFalse(transaction.exists())
 
     def test_cleanup_fsync_failure_leaves_recoverable_tombstone(self):
@@ -979,18 +979,18 @@ class PackageManagerTest(unittest.TestCase):
         result = self.run_pkg("status", env={"PKG_TEST_FAIL_CLEANUP_FSYNC": "1"})
         self.assertNotEqual(result.returncode, 0)
         self.assertFalse(transaction.exists())
-        tombstones = sorted((self.root / ".pkg").glob(".pkg-cleanup-*"))
+        tombstones = sorted((self.root / "var/pkg").glob("pkg-cleanup-*"))
         self.assertEqual(len(tombstones), 1)
         self.assertTrue((tombstones[0] / "journal.json").exists())
         self.assertEqual(target.read_text(), "hello 1.0.0\n")
         result = self.run_pkg("status")
         self.assertEqual(result.returncode, 0, result.stderr)
-        self.assertFalse(list((self.root / ".pkg").glob(".pkg-cleanup-*")))
+        self.assertFalse(list((self.root / "var/pkg").glob("pkg-cleanup-*")))
 
     def test_backup_directory_loss_fails_closed(self):
         self.sync_package()
         self.assertEqual(self.run_pkg("-i", "hello").returncode, 0)
-        transaction = self.root / ".pkg/.txn-missing-backup"
+        transaction = self.root / "var/pkg/.txn-missing-backup"
         transaction.mkdir()
         (transaction / "journal.json").write_text(json.dumps({
             "schema": 1,

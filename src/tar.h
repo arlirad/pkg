@@ -34,7 +34,7 @@ struct pkg_tar_sink {
 ///
 /// Accepts ustar and PAX (`x`) extended headers for long paths; rejects
 /// symlinks, hard links, devices, FIFOs, GNU long-name headers and paths that
-/// are absolute, contain `.`/`..`/backslashes, or name the reserved `.pkg`
+/// are absolute, contain `.`/`..`/backslashes, or name the reserved `var/pkg`
 /// namespace.
 ///
 /// The fields are parser state; callers only use pkg_tar_init() and friends.

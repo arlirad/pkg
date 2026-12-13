@@ -147,7 +147,7 @@ accepted on directory members only; a non-directory member whose name ends in
 `/` is rejected instead of being silently treated as a directory. Paths are
 relative, normalized POSIX paths; `..` and `.` segments, absolute paths,
 backslashes, symlinks, hard links, devices, duplicate members (also after
-trailing-slash normalization), and `.pkg` paths are rejected. An entry that
+trailing-slash normalization), and `var/pkg` paths are rejected. An entry that
 normalizes to the package root (`/` or `./`) is rejected. Archive order does
 not matter: a directory member may appear before or after the files beneath
 it. Explicit directory members are created with mode `0755` when missing, an
@@ -197,7 +197,7 @@ replace Python's host `urllib` implementation.
 
 Installation extracts into a transaction staging directory, checks every
 manifest and target, and commits ownership state only after all file moves
-succeed. The previous `var/pkg.db` is left in place until the freshly built
+succeed. The previous `var/pkg/db.db` is left in place until the freshly built
 database is renamed over it, so a failure after the state write restores the
 old state and files together; a new install with no prior state removes the
 new state on rollback. Files owned by another package or unmanaged
@@ -217,12 +217,12 @@ mismatched files are replaced through the normal transaction and the repaired
 paths are reported. A reinstall therefore reports either `repaired 0 file(s)`
 or the exact paths it restored.
 Ownership and installed-package state
-live in `/var/pkg.db`; `.pkg` stays reserved for the index cache, downloads
+live in `/var/pkg/db.db`; `/var/pkg` also holds the index cache, downloads
 and transaction staging, and package paths cannot use either namespace.
 
 The transaction is crash-consistent rather than crash-atomic in the
 distributed-transaction sense: the durable commit point is the atomic rename
-of `var/pkg.db`, performed only after every file move and backup is synced. A
+of `var/pkg/db.db`, performed only after every file move and backup is synced. A
 crash before that rename rolls files back; a crash after it keeps the new
 state and files. A crash in between can leave either the old or the new state,
 and recovery rolls the remaining files back whenever the durable state is not

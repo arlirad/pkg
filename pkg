@@ -232,7 +232,7 @@ def cleanup_sync_directory(fd):
 
 
 def remove_transaction_at(parent_fd, name):
-    tombstone = f".pkg-cleanup-{uuid.uuid4().hex}"
+    tombstone = f"pkg-cleanup-{uuid.uuid4().hex}"
     os.replace(name, tombstone, src_dir_fd=parent_fd, dst_dir_fd=parent_fd)
     cleanup_sync_directory(parent_fd)
 
@@ -266,7 +266,7 @@ def safe_rel(value, label="path"):
     parts = value.split("/")
     if any(part in ("", ".", "..") for part in parts):
         fail(f"unsafe {label}: {value!r}")
-    if parts[0] == ".pkg":
+    if value == "var/pkg" or value.startswith("var/pkg/"):
         fail(f"reserved {label}: {value!r}")
     return "/".join(parts)
 
@@ -723,11 +723,15 @@ class State:
         self.root = root
         self.root_fd = open_root(root)
         try:
-            self.internal_fd = open_directory_at(self.root_fd, ".pkg", create=True, mode=0o700)
+            var_fd = open_directory_at(self.root_fd, "var", create=True)
+            try:
+                self.internal_fd = open_directory_at(var_fd, "pkg", create=True, mode=0o700)
+            finally:
+                os.close(var_fd)
         except Exception:
             os.close(self.root_fd)
             raise
-        self.internal = Path(root) / ".pkg"
+        self.internal = Path(root) / "var" / "pkg"
         self.cache = self.internal / "cache.json"
 
     def corrupt_state_error(self, detail):
@@ -1141,7 +1145,7 @@ def read_transaction_journal(txn_fd, path):
 
 def recover_transactions(state):
     for entry in os.scandir(state.internal_fd):
-        if entry.name.startswith(".pkg-cleanup-"):
+        if entry.name.startswith("pkg-cleanup-"):
             remove_tree_at(state.internal_fd, entry.name)
             continue
         if not entry.name.startswith(".txn-"):

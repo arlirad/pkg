@@ -158,9 +158,9 @@ def main():
 
     # The installed state lives in a SQLite database under /var, not in the
     # cache directory.
-    database = os.path.join(root, "var/pkg.db")
+    database = os.path.join(root, "var/pkg/db.db")
     check(os.path.exists(database), "state database missing")
-    check(not os.path.exists(os.path.join(root, ".pkg/state.json")),
+    check(not os.path.exists(os.path.join(root, "var/pkg/state.json")),
           "legacy JSON state was written")
     connection = sqlite3.connect(database)
     check(connection.execute("SELECT count(*) FROM packages").fetchone()[0] == 2,
@@ -230,8 +230,7 @@ def main():
                      "  - name: local\n    url: %s\n"
                      "  - name: extra\n    url: %s\n" % (repo, extra_repo))
 
-    shutil.rmtree(os.path.join(root, ".pkg"))
-    os.remove(os.path.join(root, "var/pkg.db"))
+    shutil.rmtree(os.path.join(root, "var/pkg"))
 
     result = run(root, "--config", two_repos, "--arch", ARCH, "-s")
     check(result.returncode == 0, f"multi-repo sync failed: {result.stderr}")
@@ -324,7 +323,7 @@ def main():
     os.makedirs(os.path.join(migration_root, "bin"))
     with open(os.path.join(migration_root, "bin/hello"), "w", encoding="utf-8") as handle:
         handle.write("hello 1.0.0\n")
-    os.makedirs(os.path.join(migration_root, ".pkg"))
+    os.makedirs(os.path.join(migration_root, "var/pkg"))
     legacy = {
         "schema": 2,
         "arch": "",
@@ -333,7 +332,7 @@ def main():
         "files": {"bin/hello": {"package": "hello", "sha256": "0" * 64,
                                 "mode": 0o755, "config": False}},
     }
-    with open(os.path.join(migration_root, ".pkg/state.json"), "w",
+    with open(os.path.join(migration_root, "var/pkg/state.json"), "w",
               encoding="utf-8") as handle:
         json.dump(legacy, handle)
 
@@ -344,7 +343,7 @@ def main():
 
     result = run(migration_root, "-r", "hello")
     check(result.returncode == 0, f"legacy state removal failed: {result.stderr}")
-    check(os.path.exists(os.path.join(migration_root, "var/pkg.db")),
+    check(os.path.exists(os.path.join(migration_root, "var/pkg/db.db")),
           "legacy state was not converted to SQLite")
 
     # A group installs every member explicitly, like pacman groups: the state
@@ -396,20 +395,20 @@ def main():
     check("group-one 1.0.0" in result.stdout,
           f"failed removal dropped the package record: {result.stdout}")
 
-    # A pre-created .pkg/tmp symlink must not redirect staging/extraction.
+    # A pre-created var/pkg/tmp symlink must not redirect staging/extraction.
     symlink_root = os.path.join(work, "symlink-root")
     victim = os.path.join(work, "victim")
     os.makedirs(symlink_root)
     os.makedirs(victim)
-    os.makedirs(os.path.join(symlink_root, ".pkg"))
-    os.symlink(victim, os.path.join(symlink_root, ".pkg", "tmp"))
+    os.makedirs(os.path.join(symlink_root, "var/pkg"))
+    os.symlink(victim, os.path.join(symlink_root, "var/pkg", "tmp"))
 
     result = run(symlink_root, "--config", config, "--arch", ARCH, "-s", "--repo",
                  "local")
     check(result.returncode == 0, f"symlink-root sync failed: {result.stderr}")
 
     result = run(symlink_root, "-i", "group-one")
-    check(result.returncode != 0, "install through a symlinked .pkg/tmp must fail")
+    check(result.returncode != 0, "install through a symlinked var/pkg/tmp must fail")
     check(not os.path.exists(os.path.join(victim, "share", "group-one.txt")),
           "package contents were written through the symlinked staging parent")
 

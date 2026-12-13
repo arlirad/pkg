@@ -101,7 +101,7 @@ Rules enforced by the client:
 - `package.json` is the first archive member.
 - Paths are relative POSIX paths; `//` collapses, a trailing `/` is accepted
   for directories only.  `.`, `..`, backslashes, control characters, absolute
-  paths and the `.pkg` namespace are rejected.
+  paths and the `var/pkg` namespace are rejected.
 - Members are regular files and directories.  Symlinks, hard links, devices,
   FIFOs, setuid/setgid/sticky modes and GNU long-name headers are rejected.
 - `mode` is 0..0777; `size` and `sha256` must match the payload after
@@ -143,7 +143,7 @@ this.
 
 ## Installed state
 
-`<root>/var/pkg.db` is a SQLite database (`user_version` 3) recording the
+`<root>/var/pkg/db.db` is a SQLite database (`user_version` 3) recording the
 architecture and index URL (`meta`), every installed package
 (`packages.version`, `packages.explicit`, `package_users`), and every owned
 file (`files.package`, `files.sha256`, `files.mode`, `files.config`).
@@ -151,10 +151,10 @@ file (`files.package`, `files.sha256`, `files.mode`, `files.config`).
 are removed automatically when no installed package requires them, unless
 `--keep-deps` is used.
 
-A new database is written as `var/pkg.db.tmp` and renamed over the old one,
+A new database is written as `var/pkg/db.db.tmp` and renamed over the old one,
 so the durable commit point stays a single atomic rename.  Roots installed by
 pkg releases that used the old JSON format still have
-`<root>/.pkg/state.json`; it is imported on read and replaced by the database
+`<root>/var/pkg/state.json`; it is imported on read and replaced by the database
 on the next save.
 
 `--purge` also removes configuration files; without it they are kept.
@@ -173,7 +173,7 @@ repos:
 
 `pkg -s` syncs every entry, or only the one named by `--repo`; `--repo` also
 accepts a URL or a directory.  The indexes are merged into
-`<root>/.pkg/index.json`, keeping the repository order as the tie-break: when
+`<root>/var/pkg/index.json`, keeping the repository order as the tie-break: when
 two repositories publish the same package version, the earlier entry wins.
 Each cached version records the index it came from, so its archive is
 downloaded from the repository that published the entry.

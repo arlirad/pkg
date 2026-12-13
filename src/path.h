@@ -6,7 +6,7 @@
 ///
 /// Accepts relative POSIX paths with `/` separators; collapses `//` and a
 /// trailing `/`.  Rejects absolute paths, `.`/`..` segments, backslashes,
-/// control characters, empty paths, the reserved `.pkg` namespace, and anything
+/// control characters, empty paths, the reserved `var/pkg` namespace, and anything
 /// that does not fit `capacity` including the terminator.
 ///
 /// Returns 0 on success; on failure returns -1 with `error` set.
