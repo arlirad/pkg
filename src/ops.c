@@ -7,6 +7,7 @@
 #include "pkg.h"
 #include "sha256.h"
 #include "tar.h"
+#include <sys/ioctl.h>
 #include <sys/stat.h>
 
 #include <dirent.h>
@@ -688,6 +689,96 @@ struct transaction {
     size_t file_count;
 };
 
+static int report_width(void) {
+    if (!isatty(STDOUT_FILENO))
+        return 0;
+
+    struct winsize window;
+
+    if (ioctl(STDOUT_FILENO, TIOCGWINSZ, &window) == 0 && window.ws_col != 0)
+        return window.ws_col;
+
+    return 80;
+}
+
+struct install_progress {
+    const char* name;
+    const char* version;
+    size_t      total;
+    size_t      done;
+    size_t      last_filled;
+    size_t      width;
+    int         active;
+};
+
+static void install_progress_draw(struct install_progress* progress) {
+    if (!progress->active)
+        return;
+
+    size_t filled = progress->total != 0
+                        ? (progress->done * progress->width) / progress->total
+                        : progress->width;
+
+    if (filled > progress->width)
+        filled = progress->width;
+
+    if (filled == progress->last_filled)
+        return;
+
+    progress->last_filled = filled;
+
+    printf("\r%s-%s [", progress->name, progress->version);
+
+    for (size_t index = 0; index < progress->width; ++index) {
+        putchar(index < filled ? '#' : '-');
+    }
+
+    putchar(']');
+    fflush(stdout);
+}
+
+static void install_progress_start(struct install_progress* progress, const char* name,
+                                   const char* version, size_t total) {
+    const size_t label    = strlen(name) + 1 + strlen(version);
+    const size_t terminal = (size_t) report_width();
+
+    progress->name        = name;
+    progress->version     = version;
+    progress->total       = total;
+    progress->done        = 0;
+    progress->last_filled = (size_t) -1;
+    progress->width       = terminal > label + 3 ? terminal - label - 3 : 1;
+    progress->active      = isatty(STDOUT_FILENO) != 0;
+
+    install_progress_draw(progress);
+}
+
+static void install_progress_advance(struct install_progress* progress) {
+    ++progress->done;
+
+    install_progress_draw(progress);
+}
+
+static void install_progress_stop(struct install_progress* progress) {
+    if (!progress->active)
+        return;
+
+    putchar('\n');
+    fflush(stdout);
+
+    progress->active = 0;
+}
+
+static void install_progress_complete(struct install_progress* progress) {
+    if (!progress->active)
+        return;
+
+    progress->done = progress->total;
+
+    install_progress_draw(progress);
+    install_progress_stop(progress);
+}
+
 struct install_sink {
     struct transaction*             transaction;
     const struct plan_entry*        plan;
@@ -704,6 +795,7 @@ struct install_sink {
     FILE*                           output;
     struct pkg_sha256               digest;
     struct pkg_tar                  tar;
+    struct install_progress         progress;
 };
 
 static int validate_state_directories(const char* root, char* error, size_t error_size);
@@ -854,6 +946,9 @@ static int sink_end(void* context) {
 
         sink->have_manifest = 1;
 
+        install_progress_start(&sink->progress, sink->plan->package->name,
+                               sink->plan->version->version, sink->manifest.file_count);
+
         return 0;
     }
 
@@ -885,6 +980,8 @@ static int sink_end(void* context) {
     sink->current = NULL;
 
     ++sink->file_index;
+
+    install_progress_advance(&sink->progress);
 
     return 0;
 }
@@ -1312,15 +1409,106 @@ static int install_one(struct pkg_context* context, const struct plan_entry* ent
     finish_install(&sink, &transaction);
     pkg_hooks_record(context, entry->package->name, was_installed);
 
+    install_progress_complete(&sink.progress);
+
     return 0;
 
 rollback:
     rollback(&transaction);
 
 finished:
+    install_progress_stop(&sink.progress);
+
     finish_install(&sink, &transaction);
 
     return -1;
+}
+
+/* ---- install --------------------------------------------------------- */
+
+struct report_entry {
+    const char* name;
+    const char* version;
+};
+
+static size_t report_entry_width(const struct report_entry* entry) {
+    return strlen(entry->name) + 1 + strlen(entry->version);
+}
+
+static int compare_report_entries(const void* left, const void* right) {
+    const struct report_entry* a = left;
+    const struct report_entry* b = right;
+
+    const int order = strcmp(a->name, b->name);
+
+    return order != 0 ? order : strcmp(a->version, b->version);
+}
+
+// ls-style columns: fill each column top to bottom, pad to the widest entry of
+// the column.  A non-terminal (or a pipe) gets one entry per line, like ls.
+static void print_package_columns(const struct report_entry* entries, size_t count) {
+    if (count == 0)
+        return;
+
+    size_t longest = 0;
+
+    for (size_t index = 0; index < count; ++index) {
+        const size_t length = report_entry_width(&entries[index]);
+        if (length > longest)
+            longest = length;
+    }
+
+    const int width = report_width();
+
+    size_t columns = 1;
+
+    if (width > 0 && longest > 0 && (size_t) width > longest)
+        columns = ((size_t) width + 2) / (longest + 2);
+
+    if (columns > count)
+        columns = count;
+
+    if (columns <= 1) {
+        for (size_t index = 0; index < count; ++index) {
+            printf("%s-%s\n", entries[index].name, entries[index].version);
+        }
+
+        return;
+    }
+
+    const size_t rows = (count + columns - 1) / columns;
+
+    for (size_t row = 0; row < rows; ++row) {
+        for (size_t column = 0; column < columns; ++column) {
+            const size_t index = row + column * rows;
+            if (index >= count)
+                break;
+
+            printf("%s-%s", entries[index].name, entries[index].version);
+
+            if (row + (column + 1) * rows >= count)
+                continue;
+
+            size_t       column_width = 0;
+            const size_t end =
+                column * rows + rows < count ? column * rows + rows : count;
+
+            for (size_t member = column * rows; member < end; ++member) {
+                const size_t length = report_entry_width(&entries[member]);
+                if (length > column_width)
+                    column_width = length;
+            }
+
+            const size_t length  = report_entry_width(&entries[index]);
+            const size_t padding = column_width > length ? column_width - length : 0;
+
+            for (size_t space = 0; space < padding + 2; ++space) {
+                putchar(' ');
+            }
+        }
+
+        putchar('\n');
+    }
 }
 
 int pkg_op_install(struct pkg_context* context, const char* name, const char* version,
@@ -1331,7 +1519,7 @@ int pkg_op_install(struct pkg_context* context, const char* name, const char* ve
     struct plan plan = {0};
 
     // A bare name may name a group; every member is installed explicitly, so
-    // `pkg install <group>` gives the same system as listing them all.
+    // `pkg -i <group>` gives the same system as listing them all.
     const struct pkg_index_group* group =
         version == NULL ? pkg_index_find_group(&context->index, name) : NULL;
 
@@ -1380,6 +1568,37 @@ int pkg_op_install(struct pkg_context* context, const char* name, const char* ve
         }
     }
 
+    struct report_entry* entries =
+        plan.count != 0 ? malloc(plan.count * sizeof *entries) : NULL;
+
+    if (plan.count != 0 && entries == NULL)
+        return fail(error, error_size, "out of memory");
+
+    size_t entry_count = 0;
+
+    for (size_t index = 0; index < plan.count; ++index) {
+        const struct plan_entry* entry = &plan.entries[index];
+
+        const struct pkg_state_package* installed =
+            pkg_state_find(&context->state, entry->package->name);
+
+        if (installed != NULL && strcmp(installed->version, entry->version->version) == 0)
+            continue;
+
+        entries[entry_count++] =
+            (struct report_entry){entry->package->name, entry->version->version};
+    }
+
+    if (entry_count > 1)
+        qsort(entries, entry_count, sizeof *entries, compare_report_entries);
+
+    if (entry_count != 0) {
+        printf("Installing packages:\n");
+        print_package_columns(entries, entry_count);
+    }
+
+    free(entries);
+
     for (size_t index = 0; index < plan.count; ++index) {
         const struct plan_entry* entry = &plan.entries[index];
 
@@ -1404,9 +1623,6 @@ int pkg_op_install(struct pkg_context* context, const char* name, const char* ve
 
         if (install_one(context, entry, entry->explicit, error, error_size) != 0)
             return -1;
-
-        printf("%s %s %s\n", entry->explicit ? "installed" : "installed dependency",
-               entry->package->name, entry->version->version);
     }
 
     return 0;

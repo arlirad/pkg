@@ -19,42 +19,33 @@ never modify a host system.
 
 ## Commands and target CPU architecture
 
-The compact interface follows a deliberately small pacman-like grammar:
+The compact interface follows a deliberately small pacman-like grammar, with
+one short operation flag per command:
 
-* `-s` (or `sync`) validates and atomically caches `index.json`; it requires
-  `--repo`.
-* `-i NAME [VERSION]` (or `install`) installs the selected version from the
-  cached index.
-* `-r NAME` (or `remove`) removes one installed package.
-* `-is NAME [VERSION]` syncs, then installs, in that order.
+* `-s` syncs every configured repository (or the one named by `--repo`):
+  it validates and atomically caches `index.json`.
+* `-i NAME [VERSION]` installs the selected version from the cached index.
+* `-r NAME` removes one installed package.
+* `-si NAME [VERSION]` syncs, then installs, in that order.
 * `-u` upgrades every package already installed to the newest compatible
   version from the cached repository; it is intentionally offline and does not
   take `--repo`. Each package is a separate transactional upgrade; a later
   failure does not undo an earlier package transaction.
 * `-su` syncs, then performs the `-u` upgrade.
+* `-l` lists installed packages.
+* `-q` shows the package root status.
 
 Short operation flags are parsed character by character. Repeated flags are
 normalized away, and `-si`, `-is`, `-s -i`, and `-i -s` all mean sync followed
-by install; `-u` and `upgrade` use the cached repository without syncing, while
-`-su` and `-us` mean sync followed by upgrade. Conflicting or unknown flags,
-extra operands, and missing `--repo` for a sync operation fail before any
-package operation. The long `list`, `status`, and `upgrade` commands remain
-available.
+by install; `-u` uses the cached repository without syncing, while `-su` and
+`-us` mean sync followed by upgrade. Conflicting or unknown flags and extra
+operands fail before any package operation. There are no full-word operation
+commands: `install`, `sync`, `list` and friends are ordinary package names.
 
-The operation is the first positional argument before `--`. A positional
-argument after the operation that spells an operation name is ambiguous and is
-rejected with an error, so package names that match an operation must follow
-the `--` separator:
-
-```sh
-./pkg/pkg --root build/tmp/pkg-root install -- install
-./pkg/pkg --root build/tmp/pkg-root remove -- remove
-```
-
-Everything after `--` is an operand verbatim; this also covers operands that
-begin with `-`, and `--` must be followed by at least one operand. Package
-names and versions still must satisfy their respective syntax. `--help` prints
-this grammar.
+Options may follow operands (GNU permutation). Everything after `--` is an
+operand verbatim; this also covers operands that begin with `-`. Package names
+and versions still must satisfy their respective syntax. `--help` prints the
+grammar and `--version` the release.
 
 The CLI grammar can be provided by the C `pkg_cli_parser` helper. `pkg` uses
 `PKG_GETOPT_HELPER` when set (failing if it is not an executable file),
@@ -72,11 +63,11 @@ dimensions, not architecture fallbacks.
 ```sh
 ./pkg/pkg --root build/tmp/pkg-root -s --repo ./repository
 ./pkg/pkg --root build/tmp/pkg-root -i hello [1.2.3]
-./pkg/pkg --root build/tmp/pkg-root -is hello --repo ./repository
+./pkg/pkg --root build/tmp/pkg-root -si hello --repo ./repository
 ./pkg/pkg --root build/tmp/pkg-root -u
 ./pkg/pkg --root build/tmp/pkg-root -su --repo ./repository
-./pkg/pkg --root build/tmp/pkg-root list
-./pkg/pkg --root build/tmp/pkg-root status
+./pkg/pkg --root build/tmp/pkg-root -l
+./pkg/pkg --root build/tmp/pkg-root -q
 ./pkg/pkg --root build/tmp/pkg-root -r hello
 ```
 
@@ -84,9 +75,9 @@ dimensions, not architecture fallbacks.
 HTTP(S) repository URL. A URL ending in `index.json` is used directly;
 otherwise `/index.json` is appended. An HTTPS index may use only HTTPS archive
 URLs, and redirects may not downgrade HTTPS to HTTP or change to another
-transport such as FTP. FTP transport is disabled entirely. `sync` validates and
+transport such as FTP. FTP transport is disabled entirely. `-s` validates and
 atomically replaces the cached index. Package archives are fetched only by
-`install`, then checked for both indexed size and SHA-256.
+`-i`, then checked for both indexed size and SHA-256.
 
 ## Static repository format
 

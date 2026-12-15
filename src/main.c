@@ -25,11 +25,19 @@ int main(int argc, char** argv) {
         return 1;
 
     if (strcmp(command.operation, "help") == 0) {
-        fputs(pkg_usage(), stdout);
+        const int status = pkg_print_help();
 
         pkg_command_free(&command);
 
-        return 0;
+        return status;
+    }
+
+    if (strcmp(command.operation, "version") == 0) {
+        const int status = pkg_print_version();
+
+        pkg_command_free(&command);
+
+        return status;
     }
 
     const char* config = command.config;

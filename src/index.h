@@ -29,7 +29,7 @@ struct pkg_index_package {
 #define PKG_GROUP_NAME_MAX 32
 #define PKG_GROUP_MEMBERS_MAX 64
 
-/// A named set of packages, installed explicitly by `pkg install <group>`.
+/// A named set of packages, installed explicitly by `pkg -i <group>`.
 struct pkg_index_group {
     char   name[PKG_GROUP_NAME_MAX];
     char   members[PKG_GROUP_MEMBERS_MAX][PKG_NAME_MAX];

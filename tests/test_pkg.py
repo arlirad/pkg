@@ -156,7 +156,7 @@ class PackageManagerTest(unittest.TestCase):
     def sync_package(self, name="hello", version="1.0.0", **kwargs):
         entry = package_entry(self.repo, name, version, **kwargs)
         write_index(self.repo, {name: {"versions": {version: entry}}})
-        result = self.run_pkg("sync", "--repo", str(self.repo))
+        result = self.run_pkg("-s", "--repo", str(self.repo))
         self.assertEqual(result.returncode, 0, result.stderr)
 
     def install_hello(self, files=None):
@@ -166,7 +166,7 @@ class PackageManagerTest(unittest.TestCase):
             archive = make_archive(self.repo, "hello", "1.0.0", files)
             entry = package_entry(self.repo, "hello", "1.0.0", archive=archive)
             write_index(self.repo, {"hello": {"versions": {"1.0.0": entry}}})
-            result = self.run_pkg("sync", "--repo", str(self.repo))
+            result = self.run_pkg("-s", "--repo", str(self.repo))
             self.assertEqual(result.returncode, 0, result.stderr)
         result = self.run_pkg("-i", "hello")
         self.assertEqual(result.returncode, 0, result.stderr)
@@ -175,7 +175,7 @@ class PackageManagerTest(unittest.TestCase):
     def make_crash_transaction(self):
         self.sync_package()
         self.assertEqual(self.run_pkg("-i", "hello").returncode, 0)
-        self.assertEqual(self.run_pkg("status").returncode, 0)
+        self.assertEqual(self.run_pkg("-q").returncode, 0)
         state = json.loads((self.root / "var/pkg/state.json").read_text())
         transaction = self.root / "var/pkg/.txn-crash"
         backup = transaction / "backup"
@@ -196,7 +196,7 @@ class PackageManagerTest(unittest.TestCase):
         result = self.run_pkg("-i", "hello")
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertEqual((self.root / "bin/hello").read_text(), "hello 1.0.0\n")
-        result = self.run_pkg("list")
+        result = self.run_pkg("-l")
         self.assertEqual(result.stdout.strip(), "hello 1.0.0")
         result = self.run_pkg("-i", "hello", "1.0.0")
         self.assertIn("already installed", result.stdout)
@@ -208,9 +208,9 @@ class PackageManagerTest(unittest.TestCase):
         one = package_entry(self.repo, "hello", "1.0.0")
         two = package_entry(self.repo, "hello", "2.0.0")
         write_index(self.repo, {"hello": {"versions": {"1.0.0": one, "2.0.0": two}}})
-        result = self.run_pkg("sync", "--repo", str(self.repo))
+        result = self.run_pkg("-s", "--repo", str(self.repo))
         self.assertEqual(result.returncode, 0, result.stderr)
-        result = self.run_pkg("install", "hello")
+        result = self.run_pkg("-i", "hello")
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertIn("2.0.0", result.stdout)
 
@@ -219,9 +219,9 @@ class PackageManagerTest(unittest.TestCase):
         entry = package_entry(self.repo, "bad", "1.0.0", archive=archive)
         entry["artifacts"][ARCH]["sha256"] = "0" * 64
         write_index(self.repo, {"bad": {"versions": {"1.0.0": entry}}})
-        result = self.run_pkg("sync", "--repo", str(self.repo))
+        result = self.run_pkg("-s", "--repo", str(self.repo))
         self.assertEqual(result.returncode, 0, result.stderr)
-        result = self.run_pkg("install", "bad")
+        result = self.run_pkg("-i", "bad")
         self.assertNotEqual(result.returncode, 0)
         self.assertFalse((self.root / "bin/bad").exists())
 
@@ -229,9 +229,9 @@ class PackageManagerTest(unittest.TestCase):
         archive = make_archive(self.repo, "evil", "1.0.0", {"../escape": "bad"})
         entry = package_entry(self.repo, "evil", "1.0.0", archive=archive, dependencies=[])
         write_index(self.repo, {"evil": {"versions": {"1.0.0": entry}}})
-        result = self.run_pkg("sync", "--repo", str(self.repo))
+        result = self.run_pkg("-s", "--repo", str(self.repo))
         self.assertEqual(result.returncode, 0, result.stderr)
-        result = self.run_pkg("install", "evil")
+        result = self.run_pkg("-i", "evil")
         self.assertNotEqual(result.returncode, 0)
         self.assertFalse((Path(self.temp.name) / "escape").exists())
 
@@ -242,7 +242,7 @@ class PackageManagerTest(unittest.TestCase):
         )
         entry = package_entry(self.repo, "hello", "1.0.0", archive=archive)
         write_index(self.repo, {"hello": {"versions": {"1.0.0": entry}}})
-        self.assertEqual(self.run_pkg("sync", "--repo", str(self.repo)).returncode, 0)
+        self.assertEqual(self.run_pkg("-s", "--repo", str(self.repo)).returncode, 0)
         result = self.run_pkg("-i", "hello")
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertTrue((self.root / "bin/hello").is_file())
@@ -255,7 +255,7 @@ class PackageManagerTest(unittest.TestCase):
         )
         entry = package_entry(self.repo, "hello", "1.0.0", archive=archive)
         write_index(self.repo, {"hello": {"versions": {"1.0.0": entry}}})
-        self.assertEqual(self.run_pkg("sync", "--repo", str(self.repo)).returncode, 0)
+        self.assertEqual(self.run_pkg("-s", "--repo", str(self.repo)).returncode, 0)
         result = self.run_pkg("-i", "hello")
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertTrue((self.root / "bin/hello").is_file())
@@ -268,7 +268,7 @@ class PackageManagerTest(unittest.TestCase):
         )
         entry = package_entry(self.repo, "hello", "1.0.0", archive=archive)
         write_index(self.repo, {"hello": {"versions": {"1.0.0": entry}}})
-        self.assertEqual(self.run_pkg("sync", "--repo", str(self.repo)).returncode, 0)
+        self.assertEqual(self.run_pkg("-s", "--repo", str(self.repo)).returncode, 0)
         result = self.run_pkg("-i", "hello")
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertTrue((self.root / "empty/nested").is_dir())
@@ -283,8 +283,8 @@ class PackageManagerTest(unittest.TestCase):
         )
         entry = package_entry(self.repo, "evil", "1.0.0", archive=archive)
         write_index(self.repo, {"evil": {"versions": {"1.0.0": entry}}})
-        self.assertEqual(self.run_pkg("sync", "--repo", str(self.repo)).returncode, 0)
-        result = self.run_pkg("install", "evil")
+        self.assertEqual(self.run_pkg("-s", "--repo", str(self.repo)).returncode, 0)
+        result = self.run_pkg("-i", "evil")
         self.assertNotEqual(result.returncode, 0)
         self.assertIn("trailing slash but is not a directory", result.stderr)
         self.assertFalse((self.root / "bin/evil").exists())
@@ -305,8 +305,8 @@ class PackageManagerTest(unittest.TestCase):
                 )
                 entry = package_entry(self.repo, package, "1.0.0", archive=archive)
                 write_index(self.repo, {package: {"versions": {"1.0.0": entry}}})
-                self.assertEqual(self.run_pkg("sync", "--repo", str(self.repo)).returncode, 0)
-                result = self.run_pkg("install", package)
+                self.assertEqual(self.run_pkg("-s", "--repo", str(self.repo)).returncode, 0)
+                result = self.run_pkg("-i", package)
                 self.assertNotEqual(result.returncode, 0)
                 self.assertIn(expected, result.stderr)
                 self.assertFalse((self.root / "bin/evil").exists())
@@ -321,8 +321,8 @@ class PackageManagerTest(unittest.TestCase):
                 )
                 entry = package_entry(self.repo, package, "1.0.0", archive=archive)
                 write_index(self.repo, {package: {"versions": {"1.0.0": entry}}})
-                self.assertEqual(self.run_pkg("sync", "--repo", str(self.repo)).returncode, 0)
-                result = self.run_pkg("install", package)
+                self.assertEqual(self.run_pkg("-s", "--repo", str(self.repo)).returncode, 0)
+                result = self.run_pkg("-i", package)
                 self.assertNotEqual(result.returncode, 0)
                 self.assertIn("duplicate archive member", result.stderr)
                 self.assertFalse((self.root / "bin/evil").exists())
@@ -332,7 +332,7 @@ class PackageManagerTest(unittest.TestCase):
         target = self.root / "bin/hello"
         target.parent.mkdir(parents=True)
         target.write_text("unmanaged")
-        result = self.run_pkg("install", "hello")
+        result = self.run_pkg("-i", "hello")
         self.assertNotEqual(result.returncode, 0)
         self.assertEqual(target.read_text(), "unmanaged")
         target.unlink()
@@ -356,10 +356,10 @@ class PackageManagerTest(unittest.TestCase):
         for locale in LOCALES:
             with self.subTest(locale=locale):
                 root = Path(self.temp.name) / f"missing-{locale.split('.')[0]}"
-                result = self.run_pkg_at(root, "list", env=locale_env(locale))
+                result = self.run_pkg_at(root, "-l", env=locale_env(locale))
                 self.assertEqual(result.returncode, 0, result.stderr)
                 self.assertEqual(result.stdout.strip(), "")
-                result = self.run_pkg_at(root, "sync", "--repo", str(self.repo), env=locale_env(locale))
+                result = self.run_pkg_at(root, "-s", "--repo", str(self.repo), env=locale_env(locale))
                 self.assertEqual(result.returncode, 0, result.stderr)
 
     def test_state_file_content_is_classified_structurally(self):
@@ -378,7 +378,7 @@ class PackageManagerTest(unittest.TestCase):
             for locale in LOCALES:
                 with self.subTest(case=name, locale=locale):
                     state_file.write_text(content)
-                    result = self.run_pkg("list", env=locale_env(locale))
+                    result = self.run_pkg("-l", env=locale_env(locale))
                     if error is None:
                         self.assertEqual(result.returncode, 0, result.stderr)
                         self.assertEqual(result.stdout.strip(), "")
@@ -408,7 +408,7 @@ class PackageManagerTest(unittest.TestCase):
         for name, content in cases:
             with self.subTest(case=name):
                 state_file.write_bytes(content)
-                result = self.run_pkg("list")
+                result = self.run_pkg("-l")
                 self.assertNotEqual(result.returncode, 0)
                 self.assertIn("malformed package state", result.stderr)
                 self.assertIn("left unchanged", result.stderr)
@@ -434,7 +434,7 @@ class PackageManagerTest(unittest.TestCase):
             "owners": {"bin/hello": "hello"},
         }
         (internal / "state.json").write_text(json.dumps(state))
-        result = self.run_pkg("list")
+        result = self.run_pkg("-l")
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertEqual(result.stdout.strip(), "hello 1.0.0")
 
@@ -465,7 +465,7 @@ class PackageManagerTest(unittest.TestCase):
         for name, content in cases:
             with self.subTest(case=name):
                 journal.write_bytes(content)
-                result = self.run_pkg("list")
+                result = self.run_pkg("-l")
                 self.assertNotEqual(result.returncode, 0)
                 self.assertIn("transaction journal", result.stderr)
                 self.assertNotIn("Traceback (most recent call last)", result.stderr)
@@ -478,14 +478,14 @@ class PackageManagerTest(unittest.TestCase):
         os.chmod(internal, 0o700)
         state_file = internal / "state.json"
         state_file.mkdir()
-        result = self.run_pkg("list")
+        result = self.run_pkg("-l")
         self.assertNotEqual(result.returncode, 0)
         self.assertIn("package state is not a regular file", result.stderr)
         state_file.rmdir()
         state_file.write_text(json.dumps({"schema": 1, "installed": {}, "owners": {}}))
         state_file.chmod(0o000)
         if os.geteuid() != 0:
-            result = self.run_pkg("list")
+            result = self.run_pkg("-l")
             self.assertNotEqual(result.returncode, 0)
             self.assertIn("cannot read package state", result.stderr)
 
@@ -545,7 +545,7 @@ class PackageManagerTest(unittest.TestCase):
                 fcntl.flock(held.fileno(), fcntl.LOCK_EX)
                 try:
                     process = subprocess.Popen(
-                        [str(PKG), "--root", str(self.root), "--arch", "aarch64", "install", "hello"],
+                        [str(PKG), "--root", str(self.root), "--arch", "aarch64", "-i", "hello"],
                         text=True, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
                     )
                     with self.assertRaises(subprocess.TimeoutExpired):
@@ -566,7 +566,7 @@ class PackageManagerTest(unittest.TestCase):
     def test_install_rejects_architecture_changed_under_lock(self):
         module = load_pkg_module()
         self.sync_package()
-        self.assertEqual(self.run_pkg("--arch", "x86_64", "install", "hello").returncode, 0)
+        self.assertEqual(self.run_pkg("--arch", "x86_64", "-i", "hello").returncode, 0)
         config = self.root / "var/pkg/config.json"
         config.write_text(json.dumps({"schema": 1, "architecture": "aarch64"}))
         state_before = (self.root / "var/pkg/state.json").read_bytes()
@@ -633,8 +633,8 @@ class PackageManagerTest(unittest.TestCase):
             (("-iu",), "conflicting short flags: -iu"),
             (("-ir",), "conflicting short flags: -ir"),
             (("-siu",), "conflicting short flags: -siu"),
-            (("-x",), "unknown short flag: -x"),
-            (("-sxx",), "unknown short flag: -x"),
+            (("-x",), "invalid option -- 'x'"),
+            (("-sxx",), "invalid option -- 'x'"),
         )
         for number, (flags, message) in enumerate(cases):
             root = Path(self.temp.name) / f"invalid-root-{number}"
@@ -658,7 +658,7 @@ class PackageManagerTest(unittest.TestCase):
             self.assertIn(version, result.stderr)
         result = self.run_pkg("-i", "-hello")
         self.assertNotEqual(result.returncode, 0)
-        self.assertIn("unknown short flag: -h", result.stderr)
+        self.assertIn("invalid option -- 'e'", result.stderr)
 
     def sync_operation_named_packages(self):
         names = ("sync", "install", "remove", "list", "status", "upgrade")
@@ -667,63 +667,50 @@ class PackageManagerTest(unittest.TestCase):
             for name in names
         }
         write_index(self.repo, packages)
-        result = self.run_pkg("sync", "--repo", str(self.repo))
+        result = self.run_pkg("-s", "--repo", str(self.repo))
         self.assertEqual(result.returncode, 0, result.stderr)
         return names
 
-    def test_operation_names_are_available_as_packages_after_separator(self):
+    def test_operation_words_are_plain_package_names(self):
         names = self.sync_operation_named_packages()
         for name in names:
             with self.subTest(name=name):
-                result = self.run_pkg("install", "--", name)
+                result = self.run_pkg("-i", name)
                 self.assertEqual(result.returncode, 0, result.stderr)
                 self.assertIn(f"installed {name} 1.0.0", result.stdout)
                 self.assertEqual((self.root / "bin" / name).read_text(), f"{name} 1.0.0\n")
-        listed = self.run_pkg("list")
+        listed = self.run_pkg("-l")
         self.assertEqual(listed.returncode, 0, listed.stderr)
         self.assertEqual(listed.stdout.splitlines(), [f"{name} 1.0.0" for name in sorted(names)])
         for name in names:
             with self.subTest(name=name):
-                result = self.run_pkg("remove", "--", name)
+                result = self.run_pkg("-r", name)
                 self.assertEqual(result.returncode, 0, result.stderr)
                 self.assertFalse((self.root / "bin" / name).exists())
         state = json.loads((self.root / "var/pkg/state.json").read_text())
         self.assertEqual(state["installed"], {})
 
-    def test_operation_name_without_separator_stays_an_operation(self):
-        self.sync_operation_named_packages()
-        result = self.run_pkg("list")
+    def test_separator_terminates_options(self):
+        self.sync_package()
+        result = self.run_pkg("-i", "--")
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("-i requires NAME", result.stderr)
+        result = self.run_pkg("-l", "--")
         self.assertEqual(result.returncode, 0, result.stderr)
-        self.assertEqual(result.stdout.strip(), "")
-        for operation, name in (
-            ("install", "install"),
-            ("remove", "status"),
-            ("install", "list"),
-            ("-i", "install"),
-        ):
-            with self.subTest(operation=operation, name=name):
-                result = self.run_pkg(operation, name)
-                self.assertNotEqual(result.returncode, 0)
-                self.assertIn(f"ambiguous operand '{name}'", result.stderr)
-                self.assertIn("use '--'", result.stderr)
-                self.assertFalse((self.root / "bin" / name).exists())
+        result = self.run_pkg("--")
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("an operation is required", result.stderr)
+        result = self.run_pkg("-i", "hello", "--")
+        self.assertEqual(result.returncode, 0, result.stderr)
 
-    def test_separator_requires_an_operand(self):
-        for command in (("install", "--"), ("list", "--"), ("--",)):
-            with self.subTest(command=command):
-                result = self.run_pkg(*command)
-                self.assertNotEqual(result.returncode, 0)
-                self.assertIn("-- must be followed by at least one operand", result.stderr)
-                self.assertFalse(self.root.exists())
-
-    def test_help_documents_the_separator_grammar(self):
+    def test_help_documents_the_grammar(self):
         result = self.run_pkg("--help")
         self.assertEqual(result.returncode, 0, result.stderr)
-        self.assertIn("pkg install -- install", result.stdout)
-        self.assertIn("pkg remove -- remove", result.stdout)
-        self.assertIn("least one operand", result.stdout)
+        self.assertIn("Usage: pkg [OPTION]... OPERATION [OPERAND]...", result.stdout)
+        self.assertIn("pkg -i hello 1.2.3", result.stdout)
+        self.assertIn("'--' is an operand verbatim", result.stdout)
         self.assertFalse(self.root.exists())
-        result = self.run_pkg("install", "--", "--help")
+        result = self.run_pkg("-i", "--", "--help")
         self.assertNotEqual(result.returncode, 0)
         self.assertIn("invalid package name", result.stderr)
 
@@ -738,7 +725,7 @@ class PackageManagerTest(unittest.TestCase):
 
     def test_crash_recovery_restores_backup(self):
         state, transaction, backup, target = self.make_crash_transaction()
-        result = self.run_pkg("list")
+        result = self.run_pkg("-l")
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertEqual(target.read_text(), "hello 1.0.0\n")
         self.assertEqual(json.loads((self.root / "var/pkg/state.json").read_text()), state)
@@ -746,28 +733,28 @@ class PackageManagerTest(unittest.TestCase):
 
     def test_recovery_restore_failure_preserves_journal(self):
         state, transaction, backup, target = self.make_crash_transaction()
-        result = self.run_pkg("status", env={"PKG_TEST_FAIL_RECOVERY_RESTORE": "1"})
+        result = self.run_pkg("-q", env={"PKG_TEST_FAIL_RECOVERY_RESTORE": "1"})
         self.assertNotEqual(result.returncode, 0)
         self.assertTrue(transaction.exists())
         self.assertTrue((transaction / "journal.json").exists())
         self.assertTrue((backup / "0").exists())
         self.assertFalse(target.exists())
         self.assertEqual(json.loads((self.root / "var/pkg/state.json").read_text()), state)
-        result = self.run_pkg("status")
+        result = self.run_pkg("-q")
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertEqual(target.read_text(), "hello 1.0.0\n")
         self.assertFalse(transaction.exists())
 
     def test_recovery_fsync_failure_preserves_journal(self):
         state, transaction, backup, target = self.make_crash_transaction()
-        result = self.run_pkg("status", env={"PKG_TEST_FAIL_RECOVERY_FSYNC": "1"})
+        result = self.run_pkg("-q", env={"PKG_TEST_FAIL_RECOVERY_FSYNC": "1"})
         self.assertNotEqual(result.returncode, 0)
         self.assertTrue(transaction.exists())
         self.assertTrue((transaction / "journal.json").exists())
         self.assertTrue(target.exists())
         self.assertEqual(target.read_text(), "hello 1.0.0\n")
         self.assertEqual(json.loads((self.root / "var/pkg/state.json").read_text()), state)
-        result = self.run_pkg("status")
+        result = self.run_pkg("-q")
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertFalse(transaction.exists())
 
@@ -783,12 +770,12 @@ class PackageManagerTest(unittest.TestCase):
     def test_install_commit_fsync_failure_keeps_old_state_and_files(self):
         one = package_entry(self.repo, "hello", "1.0.0")
         write_index(self.repo, {"hello": {"versions": {"1.0.0": one}}})
-        self.assertEqual(self.run_pkg("sync", "--repo", str(self.repo)).returncode, 0)
+        self.assertEqual(self.run_pkg("-s", "--repo", str(self.repo)).returncode, 0)
         self.assertEqual(self.run_pkg("-i", "hello").returncode, 0)
         state_before = (self.root / "var/pkg/state.json").read_bytes()
         new = package_entry(self.repo, "hello", "2.0.0")
         write_index(self.repo, {"hello": {"versions": {"1.0.0": one, "2.0.0": new}}})
-        self.assertEqual(self.run_pkg("sync", "--repo", str(self.repo)).returncode, 0)
+        self.assertEqual(self.run_pkg("-s", "--repo", str(self.repo)).returncode, 0)
         result = self.run_pkg("-i", "hello", "2.0.0", env={"PKG_TEST_FAIL_STATE_COMMIT_FSYNC": "1"})
         self.assertNotEqual(result.returncode, 0)
         self.assertEqual((self.root / "var/pkg/state.json").read_bytes(), state_before)
@@ -798,12 +785,12 @@ class PackageManagerTest(unittest.TestCase):
     def test_install_rollback_failure_is_reported_and_recoverable(self):
         one = package_entry(self.repo, "hello", "1.0.0")
         write_index(self.repo, {"hello": {"versions": {"1.0.0": one}}})
-        self.assertEqual(self.run_pkg("sync", "--repo", str(self.repo)).returncode, 0)
+        self.assertEqual(self.run_pkg("-s", "--repo", str(self.repo)).returncode, 0)
         self.assertEqual(self.run_pkg("-i", "hello").returncode, 0)
         state_before = (self.root / "var/pkg/state.json").read_bytes()
         new = package_entry(self.repo, "hello", "2.0.0")
         write_index(self.repo, {"hello": {"versions": {"1.0.0": one, "2.0.0": new}}})
-        self.assertEqual(self.run_pkg("sync", "--repo", str(self.repo)).returncode, 0)
+        self.assertEqual(self.run_pkg("-s", "--repo", str(self.repo)).returncode, 0)
         result = self.run_pkg(
             "-i", "hello", "2.0.0",
             env={"PKG_TEST_FAIL_STATE_COMMIT_FSYNC": "1", "PKG_TEST_FAIL_RECOVERY_RESTORE": "1"},
@@ -815,7 +802,7 @@ class PackageManagerTest(unittest.TestCase):
         transactions = list((self.root / "var/pkg").glob(".txn-*"))
         self.assertEqual(len(transactions), 1)
         self.assertTrue((transactions[0] / "journal.json").exists())
-        result = self.run_pkg("status")
+        result = self.run_pkg("-q")
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertEqual((self.root / "var/pkg/state.json").read_bytes(), state_before)
         self.assertEqual((self.root / "bin/hello").read_text(), "hello 1.0.0\n")
@@ -828,7 +815,7 @@ class PackageManagerTest(unittest.TestCase):
         )
         entry = package_entry(self.repo, "hello", "1.0.0", archive=archive)
         write_index(self.repo, {"hello": {"versions": {"1.0.0": entry}}})
-        self.assertEqual(self.run_pkg("sync", "--repo", str(self.repo)).returncode, 0)
+        self.assertEqual(self.run_pkg("-s", "--repo", str(self.repo)).returncode, 0)
         result = self.run_pkg("-i", "hello", env={"PKG_TEST_FAIL_STATE_COMMIT_FSYNC": "1"})
         self.assertNotEqual(result.returncode, 0)
         self.assertFalse((self.root / "bin").exists())
@@ -915,7 +902,7 @@ class PackageManagerTest(unittest.TestCase):
             "state_backup": "state.json",
             "repair": ["bin/hello"],
         }))
-        result = self.run_pkg("status")
+        result = self.run_pkg("-q")
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertEqual(target.read_text(), "hello 9.9.9\n")
         self.assertEqual(json.loads((self.root / "var/pkg/state.json").read_text()), state)
@@ -943,7 +930,7 @@ class PackageManagerTest(unittest.TestCase):
             "repair": ["bin/hello"],
             "repair_committed": True,
         }))
-        result = self.run_pkg("status")
+        result = self.run_pkg("-q")
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertEqual(target.read_text(), "hello 1.0.0\n")
         self.assertEqual(json.loads((self.root / "var/pkg/state.json").read_text()), state)
@@ -968,7 +955,7 @@ class PackageManagerTest(unittest.TestCase):
             "placed": ["bin/hello"],
             "state_backup": "state.json",
         }))
-        result = self.run_pkg("status")
+        result = self.run_pkg("-q")
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertEqual((self.root / "bin/hello").read_text(), "hello 1.0.0\n")
         self.assertEqual(json.loads((self.root / "var/pkg/state.json").read_text()), state)
@@ -976,14 +963,14 @@ class PackageManagerTest(unittest.TestCase):
 
     def test_cleanup_fsync_failure_leaves_recoverable_tombstone(self):
         state, transaction, backup, target = self.make_crash_transaction()
-        result = self.run_pkg("status", env={"PKG_TEST_FAIL_CLEANUP_FSYNC": "1"})
+        result = self.run_pkg("-q", env={"PKG_TEST_FAIL_CLEANUP_FSYNC": "1"})
         self.assertNotEqual(result.returncode, 0)
         self.assertFalse(transaction.exists())
         tombstones = sorted((self.root / "var/pkg").glob("pkg-cleanup-*"))
         self.assertEqual(len(tombstones), 1)
         self.assertTrue((tombstones[0] / "journal.json").exists())
         self.assertEqual(target.read_text(), "hello 1.0.0\n")
-        result = self.run_pkg("status")
+        result = self.run_pkg("-q")
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertFalse(list((self.root / "var/pkg").glob("pkg-cleanup-*")))
 
@@ -998,7 +985,7 @@ class PackageManagerTest(unittest.TestCase):
             "backups": [{"name": "0", "path": "bin/hello"}],
             "placed": [],
         }))
-        result = self.run_pkg("status")
+        result = self.run_pkg("-q")
         self.assertNotEqual(result.returncode, 0)
         self.assertIn("backup directory is missing", result.stderr)
         self.assertEqual((self.root / "bin/hello").read_text(), "hello 1.0.0\n")
@@ -1009,7 +996,7 @@ class PackageManagerTest(unittest.TestCase):
         parent.chmod(0o777)
         self.root = parent / "root"
         try:
-            result = self.run_pkg("status")
+            result = self.run_pkg("-q")
         finally:
             parent.chmod(0o700)
         self.assertNotEqual(result.returncode, 0)
@@ -1054,8 +1041,8 @@ class PackageManagerTest(unittest.TestCase):
                 archive.addfile(info)
         entry = package_entry(self.repo, "huge", "1.0.0", archive=archive_path)
         write_index(self.repo, {"huge": {"versions": {"1.0.0": entry}}})
-        self.assertEqual(self.run_pkg("sync", "--repo", str(self.repo)).returncode, 0)
-        result = self.run_pkg("install", "huge")
+        self.assertEqual(self.run_pkg("-s", "--repo", str(self.repo)).returncode, 0)
+        result = self.run_pkg("-i", "huge")
         self.assertNotEqual(result.returncode, 0)
         self.assertIn("too many members", result.stderr)
 
@@ -1090,19 +1077,19 @@ class PackageManagerTest(unittest.TestCase):
         self.assertEqual(result.returncode, 0, result.stderr)
         new = package_entry(self.repo, "hello", "2.0.0")
         write_index(self.repo, {"hello": {"versions": {"1.0.0": old, "2.0.0": new}}})
-        result = self.run_pkg("sync", "--repo", str(self.repo))
+        result = self.run_pkg("-s", "--repo", str(self.repo))
         self.assertEqual(result.returncode, 0, result.stderr)
         result = self.run_pkg("-u")
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertIn("2.0.0", result.stdout)
-        result = self.run_pkg("upgrade")
+        result = self.run_pkg("-u")
         self.assertEqual(result.returncode, 0, result.stderr)
 
     def test_cwd_build_glob_helper_is_not_executed(self):
         marker = Path(self.temp.name) / "cwd-helper-ran"
         self.write_fake_helper(Path(self.temp.name) / "build-evil/pkg/pkg_cli_parser", marker)
         result = self.run_pkg_at(
-            self.root, "list", env={"PKG_GETOPT_HELPER": ""}, cwd=Path(self.temp.name)
+            self.root, "-l", env={"PKG_GETOPT_HELPER": ""}, cwd=Path(self.temp.name)
         )
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertFalse(marker.exists())
@@ -1110,7 +1097,7 @@ class PackageManagerTest(unittest.TestCase):
     def test_explicit_helper_path_is_used(self):
         marker = Path(self.temp.name) / "explicit-helper-ran"
         helper = self.write_fake_helper(Path(self.temp.name) / "tools/pkg_cli_parser", marker)
-        result = self.run_pkg("list", env={"PKG_GETOPT_HELPER": str(helper)})
+        result = self.run_pkg("-l", env={"PKG_GETOPT_HELPER": str(helper)})
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertTrue(marker.exists())
 
@@ -1123,7 +1110,7 @@ class PackageManagerTest(unittest.TestCase):
         marker = Path(self.temp.name) / "sibling-ran"
         self.write_fake_helper(install / "pkg_cli_parser", marker)
         result = self.run_pkg_at(
-            self.root, "list", env={"PKG_GETOPT_HELPER": ""}, cwd=install, program=program
+            self.root, "-l", env={"PKG_GETOPT_HELPER": ""}, cwd=install, program=program
         )
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertTrue(marker.exists())
@@ -1133,7 +1120,7 @@ class PackageManagerTest(unittest.TestCase):
         self.write_fake_helper(Path(self.temp.name) / "build-evil/pkg/pkg_cli_parser", marker)
         missing = Path(self.temp.name) / "missing/pkg_cli_parser"
         result = self.run_pkg_at(
-            self.root, "list",
+            self.root, "-l",
             env={"PKG_GETOPT_HELPER": str(missing)}, cwd=Path(self.temp.name),
         )
         self.assertNotEqual(result.returncode, 0)
@@ -1154,7 +1141,7 @@ class PackageManagerTest(unittest.TestCase):
         environment = os.environ.copy()
         environment["PKG_GETOPT_HELPER"] = str(explicit)
         result = subprocess.run(
-            [str(program), "--root", str(self.root), "list"],
+            [str(program), "--root", str(self.root), "-l"],
             text=True, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
             env=environment, cwd=install,
         )

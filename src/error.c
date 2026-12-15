@@ -1,14 +1,11 @@
 #include "error.h"
 
+#include <astia/utils/io.h>
+
 #include <stdarg.h>
 #include <stdio.h>
 
-#if defined(PKG_ASTIAUTILS)
-#include <astia/utils/io.h>
-#endif
-
 static void print(const char* format, va_list arguments) {
-#if defined(PKG_ASTIAUTILS)
     char message[512];
     int  used = snprintf(message, sizeof message, "error: ");
 
@@ -18,13 +15,6 @@ static void print(const char* format, va_list arguments) {
     vsnprintf(message + used, sizeof message - (size_t) used, format, arguments);
 
     (void) cu_error("pkg", message);
-#else
-    fputs("pkg: error: ", stderr);
-
-    vfprintf(stderr, format, arguments);
-
-    fputc('\n', stderr);
-#endif
 }
 
 int pkg_fail(const char* format, ...) {

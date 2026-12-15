@@ -18,9 +18,13 @@ struct pkg_command {
     char* const* operands;
 };
 
-const char* pkg_usage(void);
+/// GNU-style help on stdout; returns the exit status (0).
+int pkg_print_help(void);
 
-/// Parse the prototype's grammar.  Returns 0 on success; on failure prints the
+/// "pkg (Astia pkg) VERSION" on stdout; returns the exit status (0).
+int pkg_print_version(void);
+
+/// Parse the command line.  Returns 0 on success; on failure prints the
 /// diagnostic to stderr and returns 1, leaving `out` in an unspecified state.
 int pkg_parse_cli(int argc, char** argv, struct pkg_command* out);
 
