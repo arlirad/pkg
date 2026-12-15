@@ -653,7 +653,7 @@ static int plan_add(struct pkg_context* context, struct plan* plan, const char* 
     if (plan->count == sizeof plan->entries / sizeof plan->entries[0])
         return fail(error, error_size, "too many packages to install");
 
-    plan->entries[plan->count++] = (struct plan_entry) {package, version, explicit};
+    plan->entries[plan->count++] = (struct plan_entry){package, version, explicit};
 
     for (size_t index = 0; index < version->dependency_count; ++index) {
         const struct pkg_dependency* dependency = &version->dependencies[index];
@@ -1026,7 +1026,7 @@ static int commit(struct transaction* transaction, const struct pkg_manifest* ma
             if (rename(target, backup) != 0)
                 return fail(error, error_size, "cannot back up %s", file->path);
 
-            char (*grown)[PKG_PATH_MAX] = realloc(
+            char(*grown)[PKG_PATH_MAX] = realloc(
                 transaction->backed, (transaction->backed_count + 1) * sizeof *grown);
 
             if (grown == NULL)
@@ -1041,7 +1041,7 @@ static int commit(struct transaction* transaction, const struct pkg_manifest* ma
         if (rename(staged, target) != 0)
             return fail(error, error_size, "cannot install %s", file->path);
 
-        char (*grown)[PKG_PATH_MAX] =
+        char(*grown)[PKG_PATH_MAX] =
             realloc(transaction->moved, (transaction->moved_count + 1) * sizeof *grown);
 
         if (grown == NULL)
@@ -1457,7 +1457,7 @@ int pkg_op_install(struct pkg_context* context, const char* name, const char* ve
             if (plan.count == sizeof plan.entries / sizeof plan.entries[0])
                 return fail(error, error_size, "too many packages to install");
 
-            plan.entries[plan.count++] = (struct plan_entry) {package, exact, 1};
+            plan.entries[plan.count++] = (struct plan_entry){package, exact, 1};
 
             for (size_t index = 0; index < exact->dependency_count; ++index) {
                 const struct pkg_dependency* dependency = &exact->dependencies[index];
@@ -1498,7 +1498,7 @@ int pkg_op_install(struct pkg_context* context, const char* name, const char* ve
             continue;
 
         entries[entry_count++] =
-            (struct report_entry) {entry->package->name, entry->version->version};
+            (struct report_entry){entry->package->name, entry->version->version};
     }
 
     if (entry_count > 1)
