@@ -366,9 +366,10 @@ def main():
 
     result = run(group_root, "-i", "tools")
     check(result.returncode == 0, f"group install failed: {result.stderr}")
-    check(result.stdout.count("installed group-") == 2,
-          f"group did not install every member: {result.stdout}")
+    check(result.stdout.startswith("Installing packages:\n"),
+          f"install report missing: {result.stdout}")
     for name in ("group-one", "group-two"):
+        check(name in result.stdout, f"group member {name} missing from the report")
         check(os.path.exists(os.path.join(group_root, "share", name + ".txt")),
               f"group member {name} missing")
 

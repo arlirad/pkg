@@ -7,6 +7,7 @@
 #include "pkg.h"
 #include "sha256.h"
 #include "tar.h"
+#include <sys/ioctl.h>
 #include <sys/stat.h>
 
 #include <dirent.h>
@@ -652,7 +653,7 @@ static int plan_add(struct pkg_context* context, struct plan* plan, const char* 
     if (plan->count == sizeof plan->entries / sizeof plan->entries[0])
         return fail(error, error_size, "too many packages to install");
 
-    plan->entries[plan->count++] = (struct plan_entry){package, version, explicit};
+    plan->entries[plan->count++] = (struct plan_entry) {package, version, explicit};
 
     for (size_t index = 0; index < version->dependency_count; ++index) {
         const struct pkg_dependency* dependency = &version->dependencies[index];
@@ -1025,7 +1026,7 @@ static int commit(struct transaction* transaction, const struct pkg_manifest* ma
             if (rename(target, backup) != 0)
                 return fail(error, error_size, "cannot back up %s", file->path);
 
-            char(*grown)[PKG_PATH_MAX] = realloc(
+            char (*grown)[PKG_PATH_MAX] = realloc(
                 transaction->backed, (transaction->backed_count + 1) * sizeof *grown);
 
             if (grown == NULL)
@@ -1040,7 +1041,7 @@ static int commit(struct transaction* transaction, const struct pkg_manifest* ma
         if (rename(staged, target) != 0)
             return fail(error, error_size, "cannot install %s", file->path);
 
-        char(*grown)[PKG_PATH_MAX] =
+        char (*grown)[PKG_PATH_MAX] =
             realloc(transaction->moved, (transaction->moved_count + 1) * sizeof *grown);
 
         if (grown == NULL)
@@ -1323,6 +1324,95 @@ finished:
     return -1;
 }
 
+/* ---- install --------------------------------------------------------- */
+
+static int report_width(void) {
+    if (!isatty(STDOUT_FILENO))
+        return 0;
+
+    struct winsize window;
+
+    if (ioctl(STDOUT_FILENO, TIOCGWINSZ, &window) == 0 && window.ws_col != 0)
+        return window.ws_col;
+
+    return 80;
+}
+
+static int compare_package_names(const void* left, const void* right) {
+    const char* const* a = left;
+    const char* const* b = right;
+
+    return strcmp(*a, *b);
+}
+
+// ls-style columns: fill each column top to bottom, pad to the widest entry of
+// the column.  A non-terminal (or a pipe) gets one entry per line, like ls.
+static void print_package_columns(const char* const* names, size_t count) {
+    if (count == 0)
+        return;
+
+    size_t longest = 0;
+
+    for (size_t index = 0; index < count; ++index) {
+        const size_t length = strlen(names[index]);
+
+        if (length > longest)
+            longest = length;
+    }
+
+    const int width = report_width();
+
+    size_t columns = 1;
+
+    if (width > 0 && longest > 0 && (size_t) width > longest)
+        columns = ((size_t) width + 2) / (longest + 2);
+
+    if (columns > count)
+        columns = count;
+
+    if (columns <= 1) {
+        for (size_t index = 0; index < count; ++index)
+            printf("%s\n", names[index]);
+
+        return;
+    }
+
+    const size_t rows = (count + columns - 1) / columns;
+
+    for (size_t row = 0; row < rows; ++row) {
+        for (size_t column = 0; column < columns; ++column) {
+            const size_t index = row + column * rows;
+
+            if (index >= count)
+                break;
+
+            fputs(names[index], stdout);
+
+            if (row + (column + 1) * rows >= count)
+                continue;
+
+            size_t       column_width = 0;
+            const size_t end =
+                column * rows + rows < count ? column * rows + rows : count;
+
+            for (size_t member = column * rows; member < end; ++member) {
+                const size_t length = strlen(names[member]);
+
+                if (length > column_width)
+                    column_width = length;
+            }
+
+            const size_t length  = strlen(names[index]);
+            const size_t padding = column_width > length ? column_width - length : 0;
+
+            for (size_t space = 0; space < padding + 2; ++space)
+                putchar(' ');
+        }
+
+        putchar('\n');
+    }
+}
+
 int pkg_op_install(struct pkg_context* context, const char* name, const char* version,
                    char* error, size_t error_size) {
     if (load_index(context, error, error_size) != 0)
@@ -1357,7 +1447,7 @@ int pkg_op_install(struct pkg_context* context, const char* name, const char* ve
             if (plan.count == sizeof plan.entries / sizeof plan.entries[0])
                 return fail(error, error_size, "too many packages to install");
 
-            plan.entries[plan.count++] = (struct plan_entry){package, exact, 1};
+            plan.entries[plan.count++] = (struct plan_entry) {package, exact, 1};
 
             for (size_t index = 0; index < exact->dependency_count; ++index) {
                 const struct pkg_dependency* dependency = &exact->dependencies[index];
@@ -1379,6 +1469,35 @@ int pkg_op_install(struct pkg_context* context, const char* name, const char* ve
             return -1;
         }
     }
+
+    const char** names = plan.count != 0 ? malloc(plan.count * sizeof *names) : NULL;
+
+    if (plan.count != 0 && names == NULL)
+        return fail(error, error_size, "out of memory");
+
+    size_t name_count = 0;
+
+    for (size_t index = 0; index < plan.count; ++index) {
+        const struct plan_entry* entry = &plan.entries[index];
+
+        const struct pkg_state_package* installed =
+            pkg_state_find(&context->state, entry->package->name);
+
+        if (installed != NULL && strcmp(installed->version, entry->version->version) == 0)
+            continue;
+
+        names[name_count++] = entry->package->name;
+    }
+
+    if (name_count > 1)
+        qsort(names, name_count, sizeof *names, compare_package_names);
+
+    if (name_count != 0) {
+        printf("Installing packages:\n");
+        print_package_columns(names, name_count);
+    }
+
+    free(names);
 
     for (size_t index = 0; index < plan.count; ++index) {
         const struct plan_entry* entry = &plan.entries[index];
@@ -1404,9 +1523,6 @@ int pkg_op_install(struct pkg_context* context, const char* name, const char* ve
 
         if (install_one(context, entry, entry->explicit, error, error_size) != 0)
             return -1;
-
-        printf("%s %s %s\n", entry->explicit ? "installed" : "installed dependency",
-               entry->package->name, entry->version->version);
     }
 
     return 0;
