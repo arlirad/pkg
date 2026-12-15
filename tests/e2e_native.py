@@ -369,7 +369,8 @@ def main():
     check(result.stdout.startswith("Installing packages:\n"),
           f"install report missing: {result.stdout}")
     for name in ("group-one", "group-two"):
-        check(name in result.stdout, f"group member {name} missing from the report")
+        check(f"{name}-1.0.0" in result.stdout,
+              f"group member {name} missing from the report")
         check(os.path.exists(os.path.join(group_root, "share", name + ".txt")),
               f"group member {name} missing")
 

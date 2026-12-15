@@ -1,10 +1,10 @@
 #include "cli.h"
 
-#include "error.h"
-#include "version.h"
-
 #include <astia/utils/args.h>
 #include <astia/utils/help.h>
+
+#include "error.h"
+#include "version.h"
 
 #include <getopt.h>
 #include <stdio.h>
@@ -85,18 +85,25 @@ int pkg_print_version(void) {
 static const char* operation_flag(const char* operation) {
     if (strcmp(operation, "sync") == 0)
         return "-s";
+
     if (strcmp(operation, "install") == 0)
         return "-i";
+
     if (strcmp(operation, "remove") == 0)
         return "-r";
+
     if (strcmp(operation, "upgrade") == 0)
         return "-u";
+
     if (strcmp(operation, "list") == 0)
         return "-l";
+
     if (strcmp(operation, "status") == 0)
         return "-q";
+
     if (strcmp(operation, "sync-install") == 0)
         return "-si";
+
     if (strcmp(operation, "sync-upgrade") == 0)
         return "-su";
 
@@ -239,16 +246,17 @@ void pkg_command_free(struct pkg_command* command) {
 }
 
 int pkg_parse_cli(int argc, char** argv, struct pkg_command* out) {
-    const char* root      = NULL;
-    const char* repo      = NULL;
-    const char* arch      = NULL;
-    const char* config    = NULL;
-    int         purge     = 0;
-    int         keep_deps = 0;
-    int         no_hooks  = 0;
-    int         help      = 0;
-    int         version   = 0;
-    unsigned    actions   = 0;
+    const char* root   = NULL;
+    const char* repo   = NULL;
+    const char* arch   = NULL;
+    const char* config = NULL;
+
+    int      purge     = 0;
+    int      keep_deps = 0;
+    int      no_hooks  = 0;
+    int      help      = 0;
+    int      version   = 0;
+    unsigned actions   = 0;
 
     // The Astia getopt stops at the first operand; GNU tools permute so
     // options may follow operands.
@@ -263,52 +271,66 @@ int pkg_parse_cli(int argc, char** argv, struct pkg_command* out) {
         switch (option) {
         case 's':
             actions |= PKG_ACTION_SYNC;
+
             break;
         case 'i':
             actions |= PKG_ACTION_INSTALL;
+
             break;
         case 'r':
             actions |= PKG_ACTION_REMOVE;
+
             break;
         case 'u':
             actions |= PKG_ACTION_UPGRADE;
+
             break;
         case 'l':
             actions |= PKG_ACTION_LIST;
+
             break;
         case 'q':
             actions |= PKG_ACTION_STATUS;
+
             break;
         case 'h':
             help = 1;
+
             break;
         case 'V':
             version = 1;
+
             break;
         case PKG_OPT_ROOT:
             root = optarg;
+
             break;
         case PKG_OPT_REPO:
             repo = optarg;
+
             break;
         case PKG_OPT_ARCH:
             arch = optarg;
+
             break;
         case PKG_OPT_CONFIG:
             config = optarg;
+
             break;
         case PKG_OPT_PURGE:
             purge = 1;
+
             break;
         case PKG_OPT_KEEP_DEPS:
             keep_deps = 1;
+
             break;
         case PKG_OPT_NO_HOOKS:
             no_hooks = 1;
+
             break;
         case ':': {
             const char* name = long_option_name(optopt);
-
             if (name != NULL)
                 return pkg_fail("option '--%s' requires an argument", name);
 
@@ -335,8 +357,9 @@ int pkg_parse_cli(int argc, char** argv, struct pkg_command* out) {
     if (operands == NULL)
         return pkg_fail("out of memory");
 
-    for (int index = 0; index < operand_count; ++index)
+    for (int index = 0; index < operand_count; ++index) {
         operands[index] = argv[optind + index];
+    }
 
     if (help || version) {
         free(operands);
@@ -356,7 +379,6 @@ int pkg_parse_cli(int argc, char** argv, struct pkg_command* out) {
     }
 
     const char* operation = normalize_actions(actions);
-
     if (operation == NULL) {
         free(operands);
 

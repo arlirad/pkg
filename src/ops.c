@@ -1338,24 +1338,34 @@ static int report_width(void) {
     return 80;
 }
 
-static int compare_package_names(const void* left, const void* right) {
-    const char* const* a = left;
-    const char* const* b = right;
+struct report_entry {
+    const char* name;
+    const char* version;
+};
 
-    return strcmp(*a, *b);
+static size_t report_entry_width(const struct report_entry* entry) {
+    return strlen(entry->name) + 1 + strlen(entry->version);
+}
+
+static int compare_report_entries(const void* left, const void* right) {
+    const struct report_entry* a = left;
+    const struct report_entry* b = right;
+
+    const int order = strcmp(a->name, b->name);
+
+    return order != 0 ? order : strcmp(a->version, b->version);
 }
 
 // ls-style columns: fill each column top to bottom, pad to the widest entry of
 // the column.  A non-terminal (or a pipe) gets one entry per line, like ls.
-static void print_package_columns(const char* const* names, size_t count) {
+static void print_package_columns(const struct report_entry* entries, size_t count) {
     if (count == 0)
         return;
 
     size_t longest = 0;
 
     for (size_t index = 0; index < count; ++index) {
-        const size_t length = strlen(names[index]);
-
+        const size_t length = report_entry_width(&entries[index]);
         if (length > longest)
             longest = length;
     }
@@ -1371,8 +1381,9 @@ static void print_package_columns(const char* const* names, size_t count) {
         columns = count;
 
     if (columns <= 1) {
-        for (size_t index = 0; index < count; ++index)
-            printf("%s\n", names[index]);
+        for (size_t index = 0; index < count; ++index) {
+            printf("%s-%s\n", entries[index].name, entries[index].version);
+        }
 
         return;
     }
@@ -1382,11 +1393,10 @@ static void print_package_columns(const char* const* names, size_t count) {
     for (size_t row = 0; row < rows; ++row) {
         for (size_t column = 0; column < columns; ++column) {
             const size_t index = row + column * rows;
-
             if (index >= count)
                 break;
 
-            fputs(names[index], stdout);
+            printf("%s-%s", entries[index].name, entries[index].version);
 
             if (row + (column + 1) * rows >= count)
                 continue;
@@ -1396,17 +1406,17 @@ static void print_package_columns(const char* const* names, size_t count) {
                 column * rows + rows < count ? column * rows + rows : count;
 
             for (size_t member = column * rows; member < end; ++member) {
-                const size_t length = strlen(names[member]);
-
+                const size_t length = report_entry_width(&entries[member]);
                 if (length > column_width)
                     column_width = length;
             }
 
-            const size_t length  = strlen(names[index]);
+            const size_t length  = report_entry_width(&entries[index]);
             const size_t padding = column_width > length ? column_width - length : 0;
 
-            for (size_t space = 0; space < padding + 2; ++space)
+            for (size_t space = 0; space < padding + 2; ++space) {
                 putchar(' ');
+            }
         }
 
         putchar('\n');
@@ -1470,12 +1480,13 @@ int pkg_op_install(struct pkg_context* context, const char* name, const char* ve
         }
     }
 
-    const char** names = plan.count != 0 ? malloc(plan.count * sizeof *names) : NULL;
+    struct report_entry* entries =
+        plan.count != 0 ? malloc(plan.count * sizeof *entries) : NULL;
 
-    if (plan.count != 0 && names == NULL)
+    if (plan.count != 0 && entries == NULL)
         return fail(error, error_size, "out of memory");
 
-    size_t name_count = 0;
+    size_t entry_count = 0;
 
     for (size_t index = 0; index < plan.count; ++index) {
         const struct plan_entry* entry = &plan.entries[index];
@@ -1486,18 +1497,19 @@ int pkg_op_install(struct pkg_context* context, const char* name, const char* ve
         if (installed != NULL && strcmp(installed->version, entry->version->version) == 0)
             continue;
 
-        names[name_count++] = entry->package->name;
+        entries[entry_count++] =
+            (struct report_entry) {entry->package->name, entry->version->version};
     }
 
-    if (name_count > 1)
-        qsort(names, name_count, sizeof *names, compare_package_names);
+    if (entry_count > 1)
+        qsort(entries, entry_count, sizeof *entries, compare_report_entries);
 
-    if (name_count != 0) {
+    if (entry_count != 0) {
         printf("Installing packages:\n");
-        print_package_columns(names, name_count);
+        print_package_columns(entries, entry_count);
     }
 
-    free(names);
+    free(entries);
 
     for (size_t index = 0; index < plan.count; ++index) {
         const struct plan_entry* entry = &plan.entries[index];
