@@ -5,6 +5,7 @@
 import copy
 import errno
 import fcntl
+import getopt
 import hashlib
 import io
 import json
@@ -790,7 +791,7 @@ class State:
     def cache_data(self):
         cached = self.load_optional("cache.json", "package cache")
         if cached is None:
-            fail("no synced repository; run pkg sync first")
+            fail("no synced repository; run pkg -s first")
         if not isinstance(cached, dict) or not isinstance(cached.get("index"), dict) or not isinstance(cached.get("repository"), dict):
             fail("malformed package cache")
         index = cached["index"]
@@ -1427,84 +1428,73 @@ def status(root):
 def validate_operands(operation, operands):
     if operation in ("sync-install", "install"):
         if not 1 <= len(operands) <= 2:
-            name = "-si" if operation == "sync-install" else "-i/install"
+            name = "-si" if operation == "sync-install" else "-i"
             fail(f"{name} requires NAME and optionally VERSION")
         check_name(operands[0])
         if len(operands) == 2:
             version_key(operands[1])
     elif operation == "remove":
         if len(operands) != 1:
-            fail("-r/remove requires NAME")
+            fail("-r requires NAME")
         check_name(operands[0])
     elif operation in ("sync", "sync-upgrade", "upgrade", "list", "status") and operands:
         if operation == "sync-upgrade":
             fail("-su does not take package names")
         if operation == "upgrade":
-            fail("-u/upgrade does not take package names")
+            fail("-u does not take package names")
         if operation == "sync":
-            fail("-s/sync does not take package names")
-        fail(f"{operation} does not take arguments")
+            fail("-s does not take package names")
+        if operation == "list":
+            fail("-l does not take package names")
+        fail("-q does not take package names")
 
 
-SHORT_ACTIONS = frozenset("siur")
-SHORT_ACTION_ORDER = ("s", "i", "u", "r")
-LONG_OPERATIONS = frozenset(("sync", "install", "remove", "list", "status", "upgrade"))
+SHORT_ACTIONS = frozenset("sirulq")
+SHORT_ACTION_ORDER = ("s", "i", "r", "u", "l", "q")
 
-USAGE = """usage: pkg [OPTIONS] OPERATION [--] [OPERAND...]
+USAGE = """Usage: pkg [OPTION]... OPERATION [OPERAND]...
 
-Operations:
-  sync                     validate and cache the repository index (requires --repo)
-  install NAME [VERSION]   install a package
-  remove NAME              remove an installed package
-  list                     list installed packages
-  status                   show package root status
-  upgrade                  upgrade installed packages
-  -s, -i, -r, -u           short operation flags; -si and -su combine sync
-                           with install and upgrade
+OPERATION is one of -s, -i, -r, -u, -l or -q; -s combines with -i or -u as
+-si and -su.  Options and operands may appear in any order; everything after
+'--' is an operand verbatim.
 
-Options:
-  --root DIR               package root (default: build/tmp/pkg-root)
-  --repo URL|DIR           repository index (required by sync)
-  --arch ARCH              target CPU architecture
-  --help                   print this help
+  -s                  sync every configured repository
+  -i NAME [VERSION]   install a package or group
+  -r NAME             remove an installed package
+  -u                  upgrade installed packages
+  -l                  list installed packages
+  -q                  show the package root status
+      --root DIR      package root (default: build/tmp/pkg-root)
+      --repo URL|DIR  repository index
+      --arch ARCH     target CPU architecture
+  -h, --help          print this help
+  -V, --version       print the version
 
-The operation is the first positional argument before '--'. A positional
-argument after the operation that spells an operation name is ambiguous and is
-rejected with an error. Use '--' to pass a package name that matches an
-operation:
-
-  pkg install -- install
-  pkg remove -- remove
-
-Everything after '--' is an operand verbatim, and '--' must be followed by at
-least one operand.
+  pkg -s --repo ./repository
+  pkg -i hello 1.2.3
+  pkg -l
 """
 
 
 def normalize_actions(actions):
     if not actions:
         return None
-    present = set(actions)
-    if "r" in present and len(present) != 1:
+    present = frozenset(actions)
+    operations = {
+        frozenset("s"): "sync",
+        frozenset("i"): "install",
+        frozenset("r"): "remove",
+        frozenset("u"): "upgrade",
+        frozenset("l"): "list",
+        frozenset("q"): "status",
+        frozenset("si"): "sync-install",
+        frozenset("su"): "sync-upgrade",
+    }
+    operation = operations.get(present)
+    if operation is None:
         flags = "".join(flag for flag in SHORT_ACTION_ORDER if flag in present)
         fail(f"conflicting short flags: -{flags}")
-    if "u" in present and "i" in present:
-        flags = "".join(flag for flag in SHORT_ACTION_ORDER if flag in present)
-        fail(f"conflicting short flags: -{flags}")
-    if present == {"s"}:
-        return "sync"
-    if present == {"i"}:
-        return "install"
-    if present == {"r"}:
-        return "remove"
-    if present == {"s", "i"}:
-        return "sync-install"
-    if present == {"u"}:
-        return "upgrade"
-    if present == {"s", "u"}:
-        return "sync-upgrade"
-    flags = "".join(flag for flag in SHORT_ACTION_ORDER if flag in present)
-    fail(f"invalid short flag combination: -{flags}")
+    return operation
 
 
 def parse_python_cli(argv):
@@ -1513,74 +1503,48 @@ def parse_python_cli(argv):
         "repo": None,
         "arch": None,
     }
+    try:
+        options, operands = getopt.gnu_getopt(
+            argv, "sirulqhV", ["root=", "repo=", "arch=", "help", "version"]
+        )
+    except getopt.GetoptError as exc:
+        option = exc.opt or ""
+        missing = "requires argument" in exc.msg
+        if exc.msg.startswith("option --"):
+            if missing:
+                fail(f"option '--{option}' requires an argument")
+            fail(f"unrecognized option '--{option}'")
+        if option != "":
+            if missing:
+                fail(f"option requires an argument -- '{option}'")
+            fail(f"invalid option -- '{option}'")
+        fail(exc.msg)
     actions = set()
-    long_operation = None
-    ambiguous_operand = None
-    operands = []
-    end_options = False
     help_requested = False
-    positional = 0
-    index = 0
-    while index < len(argv):
-        value = argv[index]
-        if not end_options and value == "--help":
+    version_requested = False
+    for option, argument in options:
+        if option == "--root":
+            values["root"] = argument
+        elif option == "--repo":
+            values["repo"] = argument
+        elif option == "--arch":
+            values["arch"] = argument
+        elif option in ("-h", "--help"):
             help_requested = True
-            break
-        if not end_options and value == "--":
-            if index + 1 >= len(argv):
-                fail("-- must be followed by at least one operand")
-            end_options = True
-            index += 1
-            continue
-        if not end_options and value in ("--root", "--repo", "--arch"):
-            if index + 1 >= len(argv):
-                fail(f"{value} requires a value")
-            values[value[2:]] = argv[index + 1]
-            index += 2
-            continue
-        if not end_options and value.startswith("--"):
-            if value.startswith(("--root=", "--repo=", "--arch=")):
-                key, item = value[2:].split("=", 1)
-                if not item:
-                    fail(f"--{key} requires a value")
-                values[key] = item
-                index += 1
-                continue
-            fail(f"unknown option: {value}")
-        if not end_options and value.startswith("-"):
-            if value == "-":
-                fail("invalid short flag: -")
-            for flag in value[1:]:
-                if flag not in SHORT_ACTIONS:
-                    fail(f"unknown short flag: -{flag}")
-                actions.add(flag)
-            index += 1
-            continue
-        if not end_options and value in LONG_OPERATIONS:
-            if long_operation is not None or actions or positional != 0:
-                if ambiguous_operand is None:
-                    ambiguous_operand = value
-            else:
-                long_operation = value
-            positional += 1
-            index += 1
-            continue
-        operands.append(value)
-        positional += 1
-        index += 1
+        elif option in ("-V", "--version"):
+            version_requested = True
+        else:
+            actions.add(option[1])
     if help_requested:
         return values, "help", []
-    if ambiguous_operand is not None:
-        fail(
-            f"ambiguous operand {ambiguous_operand!r}: names an operation; "
-            "use '--' before a package name that matches an operation"
-        )
-    operation = long_operation or normalize_actions(actions)
+    if version_requested:
+        return values, "version", []
+    operation = normalize_actions(actions)
     if operation is None:
-        fail("an operation is required (use -s, -i, -r, -si, or -su)")
+        fail("an operation is required (use -s, -i, -r, -u, -l, or -q)")
     validate_operands(operation, operands)
     if operation in ("sync", "sync-install", "sync-upgrade") and not values["repo"]:
-        fail(f"{operation} requires --repo")
+        fail(f"{short_operation(operation)} requires --repo")
     return values, operation, operands
 
 
@@ -1630,10 +1594,25 @@ def parse_cli(argv):
     }
     operation = fields[0]
     operands = fields[4:]
+    if operation in ("help", "version"):
+        return values, operation, []
     validate_operands(operation, operands)
     if operation in ("sync", "sync-install", "sync-upgrade") and not values["repo"]:
-        fail(f"{operation} requires --repo")
+        fail(f"{short_operation(operation)} requires --repo")
     return values, operation, operands
+
+
+def short_operation(operation):
+    return {
+        "sync": "-s",
+        "install": "-i",
+        "remove": "-r",
+        "upgrade": "-u",
+        "list": "-l",
+        "status": "-q",
+        "sync-install": "-si",
+        "sync-upgrade": "-su",
+    }.get(operation, operation)
 
 
 def main(argv):
@@ -1641,6 +1620,9 @@ def main(argv):
         values, operation, operands = parse_cli(argv)
         if operation == "help":
             print(USAGE, end="")
+            return 0
+        if operation == "version":
+            print("pkg (Astia pkg) 0.4.0")
             return 0
         root = ensure_root(values["root"])
         state = State(root)

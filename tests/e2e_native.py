@@ -179,12 +179,12 @@ def main():
     check(os.path.exists(os.path.join(root, "usr/lib/greet.txt")), "dependency missing")
     check(os.path.exists(os.path.join(root, "etc/hello.conf")), "config missing")
 
-    result = run(root, "list")
+    result = run(root, "-l")
     listing = result.stdout
     check("hello 1.0.0" in listing, f"list lacks hello: {listing}")
     check("libgreet 1.0.0 (dependency)" in listing, f"list lacks dependency: {listing}")
 
-    result = run(root, "status")
+    result = run(root, "-q")
     check("packages: 2" in result.stdout, f"status wrong: {result.stdout}")
 
     # A user edit must survive reinstall and upgrade.
@@ -204,7 +204,7 @@ def main():
     check(not os.path.exists(os.path.join(root, "usr/lib/greet.txt")),
           "dependency not autoremoved")
 
-    result = run(root, "list")
+    result = run(root, "-l")
     check(result.stdout.strip() == "", f"list not empty after remove: {result.stdout}")
 
     # --purge removes configuration files too.
@@ -336,7 +336,7 @@ def main():
               encoding="utf-8") as handle:
         json.dump(legacy, handle)
 
-    result = run(migration_root, "list")
+    result = run(migration_root, "-l")
     check(result.returncode == 0, f"legacy state migration read failed: {result.stderr}")
     check(result.stdout.strip() == "hello 1.0.0",
           f"legacy state not read: {result.stdout}")
@@ -372,7 +372,7 @@ def main():
         check(os.path.exists(os.path.join(group_root, "share", name + ".txt")),
               f"group member {name} missing")
 
-    result = run(group_root, "list")
+    result = run(group_root, "-l")
     check("group-one 1.0.0" in result.stdout and "(dependency)" not in result.stdout,
           f"group members were not explicit: {result.stdout}")
 
@@ -391,7 +391,7 @@ def main():
     result = run(group_root, "-r", "group-one")
     check(result.returncode != 0, "removal of an undeletable path must fail")
 
-    result = run(group_root, "list")
+    result = run(group_root, "-l")
     check("group-one 1.0.0" in result.stdout,
           f"failed removal dropped the package record: {result.stdout}")
 

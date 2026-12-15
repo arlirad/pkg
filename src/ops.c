@@ -1331,7 +1331,7 @@ int pkg_op_install(struct pkg_context* context, const char* name, const char* ve
     struct plan plan = {0};
 
     // A bare name may name a group; every member is installed explicitly, so
-    // `pkg install <group>` gives the same system as listing them all.
+    // `pkg -i <group>` gives the same system as listing them all.
     const struct pkg_index_group* group =
         version == NULL ? pkg_index_find_group(&context->index, name) : NULL;
 

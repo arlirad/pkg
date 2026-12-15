@@ -3,96 +3,140 @@
 #include "error.h"
 #include "version.h"
 
+#include <astia/utils/args.h>
+#include <astia/utils/help.h>
+
+#include <getopt.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 #include <unistd.h>
 
-static const char usage_text[] =
-    "usage: pkg [OPTIONS] OPERATION [--] [OPERAND...]\n"
-    "\n"
-    "Operations:\n"
-    "  sync                     sync every configured repository\n"
-    "  install NAME [VERSION]   install a package or group\n"
-    "  remove NAME              remove an installed package\n"
-    "  list                     list installed packages\n"
-    "  status                   show package root status\n"
-    "  upgrade                  upgrade installed packages\n"
-    "  -s, -i, -r, -u           short operation flags; -si and -su combine sync\n"
-    "                           with install and upgrade\n"
-    "\n"
-    "Options:\n"
-    "  --root DIR               package root (default: /)\n  --no-hooks               do "
-    "not run /etc/pkg/hooks after install/upgrade\n"
-    "  --repo URL|DIR           repository (default: the first /etc/pkg.yaml "
-    "entry)\n"
-    "  --arch ARCH              target CPU architecture\n"
-    "  --help                   print this help\n"
-    "\n"
-    "The operation is the first positional argument before '--'. A positional\n"
-    "argument after the operation that spells an operation name is ambiguous and is\n"
-    "rejected with an error. Use '--' to pass a package name that matches an\n"
-    "operation:\n"
-    "\n"
-    "  pkg install -- install\n"
-    "  pkg remove -- remove\n"
-    "\n"
-    "Everything after '--' is an operand verbatim, and '--' must be followed by at\n"
-    "least one operand.\n";
+enum {
+    PKG_OPT_ROOT = 1000,
+    PKG_OPT_REPO,
+    PKG_OPT_ARCH,
+    PKG_OPT_CONFIG,
+    PKG_OPT_PURGE,
+    PKG_OPT_KEEP_DEPS,
+    PKG_OPT_NO_HOOKS,
+};
 
-const char* pkg_usage(void) {
-    return usage_text;
+enum {
+    PKG_ACTION_SYNC    = 1u << 0,
+    PKG_ACTION_INSTALL = 1u << 1,
+    PKG_ACTION_REMOVE  = 1u << 2,
+    PKG_ACTION_UPGRADE = 1u << 3,
+    PKG_ACTION_LIST    = 1u << 4,
+    PKG_ACTION_STATUS  = 1u << 5,
+};
+
+static const char option_string[] = ":sirulqhV";
+
+static const struct option long_options[] = {
+    {"root", required_argument, NULL, PKG_OPT_ROOT},
+    {"repo", required_argument, NULL, PKG_OPT_REPO},
+    {"arch", required_argument, NULL, PKG_OPT_ARCH},
+    {"config", required_argument, NULL, PKG_OPT_CONFIG},
+    {"purge", no_argument, NULL, PKG_OPT_PURGE},
+    {"keep-deps", no_argument, NULL, PKG_OPT_KEEP_DEPS},
+    {"no-hooks", no_argument, NULL, PKG_OPT_NO_HOOKS},
+    {"help", no_argument, NULL, 'h'},
+    {"version", no_argument, NULL, 'V'},
+    {NULL, 0, NULL, 0},
+};
+
+static const cu_option help_options[] = {
+    {'s', NULL, NULL, "sync every configured repository"},
+    {'i', NULL, "NAME [VERSION]", "install a package or group"},
+    {'r', NULL, "NAME", "remove an installed package"},
+    {'u', NULL, NULL, "upgrade installed packages"},
+    {'l', NULL, NULL, "list installed packages"},
+    {'q', NULL, NULL, "show the package root status"},
+    {0, "root", "DIR", "package root (default: /)"},
+    {0, "repo", "URL|DIR", "repository (default: the first /etc/pkg.yaml entry)"},
+    {0, "arch", "ARCH", "target CPU architecture"},
+    {0, "config", "FILE", "configuration file (default: /etc/pkg.yaml)"},
+    {0, "purge", NULL, "remove configuration files too (with -r)"},
+    {0, "keep-deps", NULL, "keep now-unused dependencies (with -r)"},
+    {0, "no-hooks", NULL, "do not run /etc/pkg/hooks after install or upgrade"},
+    {'h', "help", NULL, "print this help"},
+    {'V', "version", NULL, "print the version"},
+};
+
+static const char usage_details[] =
+    "OPERATION is one of -s, -i, -r, -u, -l or -q; -s combines with -i or -u\n"
+    "as -si and -su.  Options and operands may appear in any order; everything\n"
+    "after '--' is an operand verbatim.\n"
+    "\n"
+    "  pkg -s --repo ./repository\n"
+    "  pkg -i hello 1.2.3\n"
+    "  pkg -l";
+
+int pkg_print_help(void) {
+    return cu_help_options("pkg", "[OPTION]... OPERATION [OPERAND]...", usage_details,
+                           help_options, sizeof help_options / sizeof help_options[0]);
 }
 
-static int is_long_operation(const char* value) {
-    return strcmp(value, "sync") == 0 || strcmp(value, "install") == 0 ||
-           strcmp(value, "remove") == 0 || strcmp(value, "list") == 0 ||
-           strcmp(value, "status") == 0 || strcmp(value, "upgrade") == 0;
+int pkg_print_version(void) {
+    return cu_version("pkg", "Astia pkg", PKG_RELEASE);
+}
+
+static const char* operation_flag(const char* operation) {
+    if (strcmp(operation, "sync") == 0)
+        return "-s";
+    if (strcmp(operation, "install") == 0)
+        return "-i";
+    if (strcmp(operation, "remove") == 0)
+        return "-r";
+    if (strcmp(operation, "upgrade") == 0)
+        return "-u";
+    if (strcmp(operation, "list") == 0)
+        return "-l";
+    if (strcmp(operation, "status") == 0)
+        return "-q";
+    if (strcmp(operation, "sync-install") == 0)
+        return "-si";
+    if (strcmp(operation, "sync-upgrade") == 0)
+        return "-su";
+
+    return operation;
 }
 
 static const char* normalize_actions(unsigned mask) {
-    static const char order[] = "siur";
-
-    if (mask == 0)
-        return NULL;
+    static const char order[] = "sirulq";
 
     char   text[sizeof order] = {0};
     size_t used               = 0;
 
-    for (size_t index = 0; order[index] != '\0'; ++index) {
-        const unsigned bit = index == 0 ? 1u : index == 1 ? 2u : index == 2 ? 4u : 8u;
+    if (mask == 0)
+        return NULL;
 
-        if ((mask & bit) != 0)
+    for (size_t index = 0; order[index] != '\0'; ++index) {
+        if ((mask & (1u << index)) != 0)
             text[used++] = order[index];
     }
 
-    if ((mask & 8) != 0 && mask != 8) {
-        pkg_fail("conflicting short flags: -%s", text);
-
-        return NULL;
-    }
-
-    if ((mask & 2) != 0 && (mask & 4) != 0) {
-        pkg_fail("conflicting short flags: -%s", text);
-
-        return NULL;
-    }
-
+    // Every operation is standalone except that -s may prefix -i or -u.
     switch (mask) {
-    case 1:
+    case PKG_ACTION_SYNC:
         return "sync";
-    case 2:
+    case PKG_ACTION_INSTALL:
         return "install";
-    case 8:
+    case PKG_ACTION_REMOVE:
         return "remove";
-    case 3:
-        return "sync-install";
-    case 4:
+    case PKG_ACTION_UPGRADE:
         return "upgrade";
-    case 5:
+    case PKG_ACTION_LIST:
+        return "list";
+    case PKG_ACTION_STATUS:
+        return "status";
+    case PKG_ACTION_SYNC | PKG_ACTION_INSTALL:
+        return "sync-install";
+    case PKG_ACTION_SYNC | PKG_ACTION_UPGRADE:
         return "sync-upgrade";
     default:
-        pkg_fail("invalid short flag combination: -%s", text);
+        pkg_fail("conflicting short flags: -%s", text);
 
         return NULL;
     }
@@ -100,10 +144,10 @@ static const char* normalize_actions(unsigned mask) {
 
 static int validate_operands(const char* operation, int count, char* const* operands) {
     if (strcmp(operation, "install") == 0 || strcmp(operation, "sync-install") == 0) {
+        const char* flag = operation_flag(operation);
+
         if (count < 1 || count > 2)
-            return pkg_fail("%s requires NAME and optionally VERSION",
-                            strcmp(operation, "sync-install") == 0 ? "-si"
-                                                                   : "-i/install");
+            return pkg_fail("%s requires NAME and optionally VERSION", flag);
 
         if (!pkg_valid_name(operands[0]))
             return 1;
@@ -120,7 +164,7 @@ static int validate_operands(const char* operation, int count, char* const* oper
 
     if (strcmp(operation, "remove") == 0) {
         if (count != 1)
-            return pkg_fail("-r/remove requires NAME");
+            return pkg_fail("-r requires NAME");
 
         return pkg_valid_name(operands[0]) ? 0 : 1;
     }
@@ -132,10 +176,16 @@ static int validate_operands(const char* operation, int count, char* const* oper
         return pkg_fail("-su does not take package names");
 
     if (strcmp(operation, "upgrade") == 0)
-        return pkg_fail("-u/upgrade does not take package names");
+        return pkg_fail("-u does not take package names");
 
     if (strcmp(operation, "sync") == 0)
-        return pkg_fail("-s/sync does not take package names");
+        return pkg_fail("-s does not take package names");
+
+    if (strcmp(operation, "list") == 0)
+        return pkg_fail("-l does not take package names");
+
+    if (strcmp(operation, "status") == 0)
+        return pkg_fail("-q does not take package names");
 
     return pkg_fail("%s does not take arguments", operation);
 }
@@ -165,6 +215,15 @@ static char* default_root(void) {
 #endif
 }
 
+static const char* long_option_name(int value) {
+    for (int index = 0; long_options[index].name != NULL; ++index) {
+        if (long_options[index].val == value)
+            return long_options[index].name;
+    }
+
+    return NULL;
+}
+
 void pkg_command_free(struct pkg_command* command) {
     if (command == NULL)
         return;
@@ -180,165 +239,109 @@ void pkg_command_free(struct pkg_command* command) {
 }
 
 int pkg_parse_cli(int argc, char** argv, struct pkg_command* out) {
-    const char* root   = NULL;
-    const char* repo   = NULL;
-    const char* arch   = NULL;
-    const char* config = NULL;
+    const char* root      = NULL;
+    const char* repo      = NULL;
+    const char* arch      = NULL;
+    const char* config    = NULL;
+    int         purge     = 0;
+    int         keep_deps = 0;
+    int         no_hooks  = 0;
+    int         help      = 0;
+    int         version   = 0;
+    unsigned    actions   = 0;
 
-    int      purge      = 0;
-    int      keep_deps  = 0;
-    int      no_hooks   = 0;
-    unsigned actions    = 0;
-    int      ends       = 0;
-    int      help       = 0;
-    int      positional = 0;
+    // The Astia getopt stops at the first operand; GNU tools permute so
+    // options may follow operands.
+    cu_permute_arguments(argc, argv, option_string, long_options);
 
-    const char* operation = NULL;
-    const char* ambiguous = NULL;
+    opterr = 0;
+    optind = 1;
 
-    char** operands = calloc((size_t) argc + 1, sizeof *operands);
+    int option;
+
+    while ((option = getopt_long(argc, argv, option_string, long_options, NULL)) != -1) {
+        switch (option) {
+        case 's':
+            actions |= PKG_ACTION_SYNC;
+            break;
+        case 'i':
+            actions |= PKG_ACTION_INSTALL;
+            break;
+        case 'r':
+            actions |= PKG_ACTION_REMOVE;
+            break;
+        case 'u':
+            actions |= PKG_ACTION_UPGRADE;
+            break;
+        case 'l':
+            actions |= PKG_ACTION_LIST;
+            break;
+        case 'q':
+            actions |= PKG_ACTION_STATUS;
+            break;
+        case 'h':
+            help = 1;
+            break;
+        case 'V':
+            version = 1;
+            break;
+        case PKG_OPT_ROOT:
+            root = optarg;
+            break;
+        case PKG_OPT_REPO:
+            repo = optarg;
+            break;
+        case PKG_OPT_ARCH:
+            arch = optarg;
+            break;
+        case PKG_OPT_CONFIG:
+            config = optarg;
+            break;
+        case PKG_OPT_PURGE:
+            purge = 1;
+            break;
+        case PKG_OPT_KEEP_DEPS:
+            keep_deps = 1;
+            break;
+        case PKG_OPT_NO_HOOKS:
+            no_hooks = 1;
+            break;
+        case ':': {
+            const char* name = long_option_name(optopt);
+
+            if (name != NULL)
+                return pkg_fail("option '--%s' requires an argument", name);
+
+            return pkg_fail("option requires an argument -- '%c'",
+                            optopt != 0 ? optopt : '?');
+        }
+        case '?': {
+            if (optopt != 0)
+                return pkg_fail("invalid option -- '%c'", optopt);
+
+            const char* value = optind > 0 && optind <= argc ? argv[optind - 1] : "";
+
+            return pkg_fail("unrecognized option '%s'", value);
+        }
+        default:
+            return pkg_fail("invalid option");
+        }
+    }
+
+    const int operand_count = argc - optind;
+
+    char** operands = calloc((size_t) operand_count + 1, sizeof *operands);
 
     if (operands == NULL)
         return pkg_fail("out of memory");
 
-    int operand_count = 0;
+    for (int index = 0; index < operand_count; ++index)
+        operands[index] = argv[optind + index];
 
-    for (int index = 1; index < argc; ++index) {
-        const char* value = argv[index];
-
-        if (!ends && strcmp(value, "--help") == 0) {
-            help = 1;
-
-            break;
-        }
-
-        if (!ends && strcmp(value, "--") == 0) {
-            if (index + 1 >= argc) {
-                free(operands);
-
-                return pkg_fail("-- must be followed by at least one operand");
-            }
-
-            ends = 1;
-
-            continue;
-        }
-
-        if (!ends && strncmp(value, "--", 2) == 0) {
-            const char* name  = value + 2;
-            const char* equal = strchr(name, '=');
-
-            const size_t name_length =
-                equal == NULL ? strlen(name) : (size_t) (equal - name);
-
-            if (equal == NULL && strcmp(value, "--purge") == 0) {
-                purge = 1;
-
-                continue;
-            }
-
-            if (equal == NULL && strcmp(value, "--keep-deps") == 0) {
-                keep_deps = 1;
-
-                continue;
-            }
-
-            if (equal == NULL && strcmp(value, "--no-hooks") == 0) {
-                no_hooks = 1;
-
-                continue;
-            }
-
-            const int is_root   = name_length == 4 && strncmp(name, "root", 4) == 0;
-            const int is_repo   = name_length == 4 && strncmp(name, "repo", 4) == 0;
-            const int is_arch   = name_length == 4 && strncmp(name, "arch", 4) == 0;
-            const int is_config = name_length == 6 && strncmp(name, "config", 6) == 0;
-
-            if (!is_root && !is_repo && !is_arch && !is_config) {
-                free(operands);
-
-                return pkg_fail("unknown option: %s", value);
-            }
-
-            const char* argument = equal != NULL ? equal + 1 : NULL;
-            if (argument == NULL) {
-                if (index + 1 >= argc) {
-                    free(operands);
-
-                    return pkg_fail("%s requires a value", value);
-                }
-
-                argument = argv[++index];
-            }
-
-            if (equal != NULL && argument[0] == '\0') {
-                free(operands);
-
-                return pkg_fail("--%.*s requires a value", (int) name_length, name);
-            }
-
-            if (is_root)
-                root = argument;
-            else if (is_repo)
-                repo = argument;
-            else if (is_arch)
-                arch = argument;
-            else
-                config = argument;
-
-            continue;
-        }
-
-        if (!ends && value[0] == '-' && value[1] == '\0') {
-            free(operands);
-
-            return pkg_fail("invalid short flag: -");
-        }
-
-        if (!ends && value[0] == '-' && value[1] != '\0') {
-            for (const char* flag = value + 1; *flag != '\0'; ++flag) {
-                if (strchr("siur", *flag) == NULL) {
-                    free(operands);
-
-                    return pkg_fail("unknown short flag: -%c", *flag);
-                }
-
-                if (*flag == 's')
-                    actions |= 1;
-                else if (*flag == 'i')
-                    actions |= 2;
-                else if (*flag == 'u')
-                    actions |= 4;
-                else
-                    actions |= 8;
-            }
-
-            continue;
-        }
-
-        if (!ends && is_long_operation(value)) {
-            if (operation != NULL || actions != 0 || positional != 0) {
-                if (ambiguous == NULL)
-                    ambiguous = value;
-            }
-            else {
-                operation = value;
-            }
-
-            ++positional;
-
-            continue;
-        }
-
-        operands[operand_count++] = argv[index];
-
-        ++positional;
-    }
-
-    if (help) {
+    if (help || version) {
         free(operands);
 
-        out->operation     = "help";
+        out->operation     = help ? "help" : "version";
         out->root          = NULL;
         out->repo          = NULL;
         out->arch          = NULL;
@@ -352,16 +355,7 @@ int pkg_parse_cli(int argc, char** argv, struct pkg_command* out) {
         return 0;
     }
 
-    if (ambiguous != NULL) {
-        free(operands);
-
-        return pkg_fail("ambiguous operand '%s': names an operation; use '--' before a "
-                        "package name that matches an operation",
-                        ambiguous);
-    }
-
-    if (operation == NULL)
-        operation = normalize_actions(actions);
+    const char* operation = normalize_actions(actions);
 
     if (operation == NULL) {
         free(operands);
@@ -369,13 +363,16 @@ int pkg_parse_cli(int argc, char** argv, struct pkg_command* out) {
         if (actions != 0)
             return 1;
 
-        return pkg_fail("an operation is required (use -s, -i, -r, -si, or -su)");
+        pkg_fail("an operation is required (use -s, -i, -r, -u, -l, or -q)");
+        cu_try_help("pkg");
+
+        return 1;
     }
 
     if ((purge || keep_deps) && strcmp(operation, "remove") != 0) {
         free(operands);
 
-        return pkg_fail("--purge and --keep-deps are only valid with remove");
+        return pkg_fail("--purge and --keep-deps are only valid with -r");
     }
 
     if (validate_operands(operation, operand_count, operands) != 0) {

@@ -2,6 +2,9 @@
 
 #include <stddef.h>
 
+/// Release reported by `pkg --version`.
+#define PKG_RELEASE "0.4.0"
+
 /// Longest version string accepted.  The prototype has no explicit bound, but
 /// every version ends up in file names and URLs, so a ceiling is a feature.
 #define PKG_VERSION_TEXT_MAX 256

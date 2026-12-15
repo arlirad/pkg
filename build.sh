@@ -72,7 +72,7 @@ for source in "$root"/src/*.c; do
     fi
 
     "$clang" --target="$target" -ffreestanding -fno-builtin -fPIE \
-        -DPKG_DEFAULT_ROOT='"/"' -DPKG_ASTIAUTILS=1 \
+        -DPKG_DEFAULT_ROOT='"/"' \
         -fno-stack-protector -fno-asynchronous-unwind-tables $arch_flags \
         -ftls-model=initial-exec -nostdinc -isystem "$resource_dir/include" \
         -isystem "$sysroot/lib/include" -isystem "$sysroot/include" -I"$root/src" \

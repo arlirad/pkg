@@ -7,6 +7,28 @@ if(ASTIA_BUILD_TESTS)
     find_package(SQLite3 REQUIRED)
     enable_language(C)
 
+    # Shared userspace plumbing (argument permutation, help rendering, I/O).
+    # The integration tree carries it as the utils/astiautils submodule; the
+    # cross build links the sysroot's libastiautils instead.
+    set(ASTIAUTILS_DIR ${CMAKE_CURRENT_SOURCE_DIR}/../utils/astiautils)
+
+    if(NOT EXISTS ${ASTIAUTILS_DIR}/include/astia/utils/help.h)
+        message(FATAL_ERROR
+            "pkg: libastiautils is missing at ${ASTIAUTILS_DIR}; "
+            "run toolchain/init-submodules.sh")
+    endif()
+
+    add_library(pkg_astiautils STATIC
+        ${ASTIAUTILS_DIR}/src/args.c
+        ${ASTIAUTILS_DIR}/src/help.c
+        ${ASTIAUTILS_DIR}/src/io.c
+        ${ASTIAUTILS_DIR}/src/line.c
+        ${ASTIAUTILS_DIR}/src/mode.c
+        ${ASTIAUTILS_DIR}/src/stack.c)
+    target_include_directories(pkg_astiautils PUBLIC ${ASTIAUTILS_DIR}/include)
+    astia_apply_host_sanitizers(pkg_astiautils)
+    link_libraries(pkg_astiautils)
+
     # The prototype's Python driver consumes this helper through
     # PKG_GETOPT_HELPER; it shares pkg_parse_cli() with the native binary.
     set(PKG_CORE_SOURCES src/error.c src/version.c src/constraint.c src/sha256.c
