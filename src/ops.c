@@ -689,26 +689,38 @@ struct transaction {
     size_t file_count;
 };
 
+static int report_width(void) {
+    if (!isatty(STDOUT_FILENO))
+        return 0;
+
+    struct winsize window;
+
+    if (ioctl(STDOUT_FILENO, TIOCGWINSZ, &window) == 0 && window.ws_col != 0)
+        return window.ws_col;
+
+    return 80;
+}
+
 struct install_progress {
     const char* name;
     const char* version;
     size_t      total;
     size_t      done;
     size_t      last_filled;
+    size_t      width;
     int         active;
 };
-
-#define install_progress_width 20
 
 static void install_progress_draw(struct install_progress* progress) {
     if (!progress->active)
         return;
 
     size_t filled = progress->total != 0
-                        ? (progress->done * install_progress_width) / progress->total
-                        : install_progress_width;
-    if (filled > install_progress_width)
-        filled = install_progress_width;
+                        ? (progress->done * progress->width) / progress->total
+                        : progress->width;
+
+    if (filled > progress->width)
+        filled = progress->width;
 
     if (filled == progress->last_filled)
         return;
@@ -717,7 +729,7 @@ static void install_progress_draw(struct install_progress* progress) {
 
     printf("\r%s-%s [", progress->name, progress->version);
 
-    for (size_t index = 0; index < install_progress_width; ++index) {
+    for (size_t index = 0; index < progress->width; ++index) {
         putchar(index < filled ? '#' : '-');
     }
 
@@ -727,11 +739,15 @@ static void install_progress_draw(struct install_progress* progress) {
 
 static void install_progress_start(struct install_progress* progress, const char* name,
                                    const char* version, size_t total) {
+    const size_t label    = strlen(name) + 1 + strlen(version);
+    const size_t terminal = (size_t) report_width();
+
     progress->name        = name;
     progress->version     = version;
     progress->total       = total;
     progress->done        = 0;
     progress->last_filled = (size_t) -1;
+    progress->width       = terminal > label + 3 ? terminal - label - 3 : 1;
     progress->active      = isatty(STDOUT_FILENO) != 0;
 
     install_progress_draw(progress);
@@ -1409,18 +1425,6 @@ finished:
 }
 
 /* ---- install --------------------------------------------------------- */
-
-static int report_width(void) {
-    if (!isatty(STDOUT_FILENO))
-        return 0;
-
-    struct winsize window;
-
-    if (ioctl(STDOUT_FILENO, TIOCGWINSZ, &window) == 0 && window.ws_col != 0)
-        return window.ws_col;
-
-    return 80;
-}
 
 struct report_entry {
     const char* name;
