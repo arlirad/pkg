@@ -689,6 +689,80 @@ struct transaction {
     size_t file_count;
 };
 
+struct install_progress {
+    const char* name;
+    const char* version;
+    size_t      total;
+    size_t      done;
+    size_t      last_filled;
+    int         active;
+};
+
+#define install_progress_width 20
+
+static void install_progress_draw(struct install_progress* progress) {
+    if (!progress->active)
+        return;
+
+    size_t filled = progress->total != 0
+                        ? (progress->done * install_progress_width) / progress->total
+                        : install_progress_width;
+    if (filled > install_progress_width)
+        filled = install_progress_width;
+
+    if (filled == progress->last_filled)
+        return;
+
+    progress->last_filled = filled;
+
+    printf("\r%s-%s [", progress->name, progress->version);
+
+    for (size_t index = 0; index < install_progress_width; ++index) {
+        putchar(index < filled ? '#' : '-');
+    }
+
+    putchar(']');
+    fflush(stdout);
+}
+
+static void install_progress_start(struct install_progress* progress, const char* name,
+                                   const char* version, size_t total) {
+    progress->name        = name;
+    progress->version     = version;
+    progress->total       = total;
+    progress->done        = 0;
+    progress->last_filled = (size_t) -1;
+    progress->active      = isatty(STDOUT_FILENO) != 0;
+
+    install_progress_draw(progress);
+}
+
+static void install_progress_advance(struct install_progress* progress) {
+    ++progress->done;
+
+    install_progress_draw(progress);
+}
+
+static void install_progress_stop(struct install_progress* progress) {
+    if (!progress->active)
+        return;
+
+    putchar('\n');
+    fflush(stdout);
+
+    progress->active = 0;
+}
+
+static void install_progress_complete(struct install_progress* progress) {
+    if (!progress->active)
+        return;
+
+    progress->done = progress->total;
+
+    install_progress_draw(progress);
+    install_progress_stop(progress);
+}
+
 struct install_sink {
     struct transaction*             transaction;
     const struct plan_entry*        plan;
@@ -705,6 +779,7 @@ struct install_sink {
     FILE*                           output;
     struct pkg_sha256               digest;
     struct pkg_tar                  tar;
+    struct install_progress         progress;
 };
 
 static int validate_state_directories(const char* root, char* error, size_t error_size);
@@ -855,6 +930,9 @@ static int sink_end(void* context) {
 
         sink->have_manifest = 1;
 
+        install_progress_start(&sink->progress, sink->plan->package->name,
+                               sink->plan->version->version, sink->manifest.file_count);
+
         return 0;
     }
 
@@ -886,6 +964,8 @@ static int sink_end(void* context) {
     sink->current = NULL;
 
     ++sink->file_index;
+
+    install_progress_advance(&sink->progress);
 
     return 0;
 }
@@ -1313,12 +1393,16 @@ static int install_one(struct pkg_context* context, const struct plan_entry* ent
     finish_install(&sink, &transaction);
     pkg_hooks_record(context, entry->package->name, was_installed);
 
+    install_progress_complete(&sink.progress);
+
     return 0;
 
 rollback:
     rollback(&transaction);
 
 finished:
+    install_progress_stop(&sink.progress);
+
     finish_install(&sink, &transaction);
 
     return -1;
