@@ -45,46 +45,71 @@ static int copy_text(char* destination, size_t capacity, const char* source) {
     return 0;
 }
 
-static void remove_tree(const char* path) {
-    // Delete one entry per scan: a directory iterator that is read while its
-    // entries disappear can skip the next one (the tmpfs iterates by slot), and
-    // the skipped entry would keep the parent from being removed.
-    for (;;) {
-        DIR* directory = opendir(path);
-        if (directory == NULL) {
-            remove(path);
+static int remove_tree(const char* path) {
+    // Collect the whole directory first and delete it afterwards: a directory
+    // iterator read while entries disappear can skip the next one (the tmpfs
+    // iterates by slot), and rescanning after every deletion is quadratic on
+    // a package-sized tree.
+    DIR* directory = opendir(path);
+    if (directory == NULL)
+        return remove(path) == 0 || errno == ENOENT ? 0 : -1;
 
-            return;
+    size_t count    = 0;
+    size_t capacity = 0;
+
+    char(*names)[PKG_PATH_MAX] = NULL;
+
+    int failed = 0;
+
+    struct dirent* entry;
+
+    while ((entry = readdir(directory)) != NULL) {
+        if (strcmp(entry->d_name, ".") == 0 || strcmp(entry->d_name, "..") == 0)
+            continue;
+
+        if (count == capacity) {
+            const size_t next = capacity == 0 ? 64 : capacity * 2;
+
+            char(*grown)[PKG_PATH_MAX] = realloc(names, next * sizeof *names);
+
+            if (grown == NULL) {
+                failed = 1;
+
+                break;
+            }
+
+            names    = grown;
+            capacity = next;
         }
 
-        char child[PKG_STORE_PATH_MAX] = {0};
+        snprintf(names[count++], PKG_PATH_MAX, "%s/%s", path, entry->d_name);
+    }
 
-        struct dirent* entry;
+    closedir(directory);
 
-        while ((entry = readdir(directory)) != NULL) {
-            if (strcmp(entry->d_name, ".") == 0 || strcmp(entry->d_name, "..") == 0)
-                continue;
-
-            snprintf(child, sizeof child, "%s/%s", path, entry->d_name);
-
-            break;
-        }
-
-        closedir(directory);
-
-        if (child[0] == '\0') {
-            rmdir(path);
-
-            return;
-        }
+    for (size_t index = 0; !failed && index < count; ++index) {
+        // One syscall for the common file case; only a directory that is not
+        // empty needs the recursive path.
+        if (remove(names[index]) == 0 || errno == ENOENT)
+            continue;
 
         struct stat info;
 
-        if (lstat(child, &info) == 0 && S_ISDIR(info.st_mode))
-            remove_tree(child);
-        else
-            remove(child);
+        if (lstat(names[index], &info) == 0 && S_ISDIR(info.st_mode)) {
+            if (remove_tree(names[index]) != 0)
+                failed = 1;
+        }
+        else {
+            failed = 1;
+        }
     }
+
+    free(names);
+
+    if (failed)
+        return -1;
+
+    return rmdir(path) == 0 || errno == ENOENT ? 0 : -1;
 }
 
 static int file_exists(const char* path) {
@@ -1242,7 +1267,7 @@ static void finish_install(struct install_sink* sink, struct transaction* transa
     transaction->backed = NULL;
 
     remove(transaction->archive);
-    remove_tree(transaction->staging);
+    (void) remove_tree(transaction->staging);
 }
 
 /// Reject a pre-created staging parent that is a symlink (or anything that is
