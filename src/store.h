@@ -1,5 +1,7 @@
 #pragma once
 
+#include "pkg.h"
+
 #include <stddef.h>
 
 #define PKG_STORE_PATH_MAX 1024
@@ -26,8 +28,8 @@ int pkg_store_mkdirs(const char* path, char* error, size_t error_size);
 
 /// Fetch `url` to `destination`: http(s) through libcurl, anything else as a
 /// filesystem path copy.
-int pkg_store_fetch(const char* url, const char* destination, char* error,
-                    size_t error_size);
+int pkg_store_fetch(const char* url, const char* destination, pkg_progress_fn progress,
+                    void* progress_context, char* error, size_t error_size);
 
 /// `<repo>/<arch>/index.json`, unless the repo already names an index file.
 void pkg_store_index_url(const char* repo, const char* arch, char* out, size_t capacity);
