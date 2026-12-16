@@ -707,6 +707,7 @@ struct install_progress {
     size_t      total;
     size_t      done;
     size_t      last_filled;
+    size_t      label_width;
     size_t      width;
     int         active;
 };
@@ -727,7 +728,15 @@ static void install_progress_draw(struct install_progress* progress) {
 
     progress->last_filled = filled;
 
-    printf("\r%s-%s [", progress->name, progress->version);
+    const size_t label = strlen(progress->name) + 1 + strlen(progress->version);
+
+    printf("\r%s-%s", progress->name, progress->version);
+
+    for (size_t index = label; index < progress->label_width; ++index) {
+        putchar(' ');
+    }
+
+    putchar('[');
 
     for (size_t index = 0; index < progress->width; ++index) {
         putchar(index < filled ? '#' : '-');
@@ -738,8 +747,8 @@ static void install_progress_draw(struct install_progress* progress) {
 }
 
 static void install_progress_start(struct install_progress* progress, const char* name,
-                                   const char* version, size_t total) {
-    const size_t label    = strlen(name) + 1 + strlen(version);
+                                   const char* version, size_t label_width,
+                                   size_t total) {
     const size_t terminal = (size_t) report_width();
 
     progress->name        = name;
@@ -747,7 +756,8 @@ static void install_progress_start(struct install_progress* progress, const char
     progress->total       = total;
     progress->done        = 0;
     progress->last_filled = (size_t) -1;
-    progress->width       = terminal > label + 3 ? terminal - label - 3 : 1;
+    progress->label_width = label_width;
+    progress->width       = terminal > label_width + 2 ? terminal - label_width - 2 : 1;
     progress->active      = isatty(STDOUT_FILENO) != 0;
 
     install_progress_draw(progress);
@@ -784,6 +794,7 @@ struct install_sink {
     const struct plan_entry*        plan;
     char*                           error;
     size_t                          error_size;
+    size_t                          label_width;
     int                             status;
     int                             have_manifest;
     char*                           json;
@@ -947,7 +958,8 @@ static int sink_end(void* context) {
         sink->have_manifest = 1;
 
         install_progress_start(&sink->progress, sink->plan->package->name,
-                               sink->plan->version->version, sink->manifest.file_count);
+                               sink->plan->version->version, sink->label_width,
+                               sink->manifest.file_count);
 
         return 0;
     }
@@ -1294,7 +1306,7 @@ static int create_staging(struct transaction* transaction, const char* root, cha
 }
 
 static int install_one(struct pkg_context* context, const struct plan_entry* entry,
-                       int explicit, char* error, size_t error_size) {
+                       int explicit, size_t label_width, char* error, size_t error_size) {
     char archive_url[PKG_STORE_PATH_MAX];
 
     const char* source = entry->version->index_url[0] != '\0' ? entry->version->index_url
@@ -1352,6 +1364,7 @@ static int install_one(struct pkg_context* context, const struct plan_entry* ent
     sink.plan        = entry;
     sink.error       = error;
     sink.error_size  = error_size;
+    sink.label_width = label_width;
 
     const struct pkg_tar_sink tar_sink = {
         .context = &sink,
@@ -1575,6 +1588,7 @@ int pkg_op_install(struct pkg_context* context, const char* name, const char* ve
         return fail(error, error_size, "out of memory");
 
     size_t entry_count = 0;
+    size_t label_width = 0;
 
     for (size_t index = 0; index < plan.count; ++index) {
         const struct plan_entry* entry = &plan.entries[index];
@@ -1587,6 +1601,12 @@ int pkg_op_install(struct pkg_context* context, const char* name, const char* ve
 
         entries[entry_count++] =
             (struct report_entry){entry->package->name, entry->version->version};
+
+        const size_t label =
+            strlen(entry->package->name) + 1 + strlen(entry->version->version) + 2;
+
+        if (label > label_width)
+            label_width = label;
     }
 
     if (entry_count > 1)
@@ -1621,7 +1641,8 @@ int pkg_op_install(struct pkg_context* context, const char* name, const char* ve
             continue;
         }
 
-        if (install_one(context, entry, entry->explicit, error, error_size) != 0)
+        if (install_one(context, entry, entry->explicit, label_width, error,
+                        error_size) != 0)
             return -1;
     }
 
@@ -1630,9 +1651,24 @@ int pkg_op_install(struct pkg_context* context, const char* name, const char* ve
 
 /* ---- remove ---------------------------------------------------------- */
 
-static int remove_files(struct pkg_context* context, const char* name, int purge,
-                        char* error, size_t error_size) {
+static int remove_files(struct pkg_context* context, const char* name,
+                        const char* version, int purge, size_t label_width, char* error,
+                        size_t error_size) {
     struct pkg_state* state = &context->state;
+
+    size_t total = 0;
+
+    for (size_t index = 0; index < state->file_count; ++index) {
+        const struct pkg_state_file* record = &state->files[index];
+
+        if (strcmp(record->package, name) == 0 && !(record->config && !purge))
+            ++total;
+    }
+
+    struct install_progress progress = {0};
+
+    if (total != 0)
+        install_progress_start(&progress, name, version, label_width, total);
 
     size_t kept = 0;
 
@@ -1652,18 +1688,25 @@ static int remove_files(struct pkg_context* context, const char* name, int purge
 
         pkg_store_path(&context->store, record->path, target, sizeof target);
 
-        if (remove(target) != 0 && errno != ENOENT)
+        if (remove(target) != 0 && errno != ENOENT) {
+            install_progress_stop(&progress);
+
             return fail(error, error_size, "cannot remove %s: %s", record->path,
                         strerror(errno));
+        }
+
+        install_progress_advance(&progress);
     }
 
     state->file_count = kept;
+
+    install_progress_complete(&progress);
 
     return 0;
 }
 
 static int remove_package(struct pkg_context* context, const char* name, int purge,
-                          char* error, size_t error_size) {
+                          size_t label_width, char* error, size_t error_size) {
     struct pkg_state* state = &context->state;
 
     struct pkg_state_package* package = pkg_state_find(state, name);
@@ -1675,7 +1718,7 @@ static int remove_package(struct pkg_context* context, const char* name, int pur
 
     snprintf(version, sizeof version, "%s", package->version);
 
-    if (remove_files(context, name, purge, error, error_size) != 0)
+    if (remove_files(context, name, version, purge, label_width, error, error_size) != 0)
         return -1;
 
     size_t kept = 0;
@@ -1701,7 +1744,8 @@ static int remove_package(struct pkg_context* context, const char* name, int pur
     return 0;
 }
 
-static int autoremove(struct pkg_context* context, char* error, size_t error_size) {
+static int autoremove(struct pkg_context* context, size_t label_width, char* error,
+                      size_t error_size) {
     struct pkg_state* state = &context->state;
 
     int progress = 1;
@@ -1750,7 +1794,7 @@ static int autoremove(struct pkg_context* context, char* error, size_t error_siz
 
             snprintf(name, sizeof name, "%s", package->name);
 
-            if (remove_package(context, name, 0, error, error_size) != 0)
+            if (remove_package(context, name, 0, label_width, error, error_size) != 0)
                 return -1;
 
             progress = 1;
@@ -1764,12 +1808,23 @@ static int autoremove(struct pkg_context* context, char* error, size_t error_siz
 
 int pkg_op_remove(struct pkg_context* context, const char* name, int purge, int keep_deps,
                   char* error, size_t error_size) {
-    if (remove_package(context, name, purge, error, error_size) != 0)
+    size_t label_width = 0;
+
+    for (size_t index = 0; index < context->state.package_count; ++index) {
+        const struct pkg_state_package* package = &context->state.packages[index];
+
+        const size_t label = strlen(package->name) + 1 + strlen(package->version) + 2;
+
+        if (label > label_width)
+            label_width = label;
+    }
+
+    if (remove_package(context, name, purge, label_width, error, error_size) != 0)
         return -1;
 
     if (!keep_deps) {
         if (load_index(context, error, error_size) == 0)
-            return autoremove(context, error, error_size);
+            return autoremove(context, label_width, error, error_size);
     }
 
     return 0;
@@ -1780,6 +1835,17 @@ int pkg_op_remove(struct pkg_context* context, const char* name, int purge, int 
 int pkg_op_upgrade(struct pkg_context* context, char* error, size_t error_size) {
     if (load_index(context, error, error_size) != 0)
         return -1;
+
+    size_t label_width = 0;
+
+    for (size_t index = 0; index < context->state.package_count; ++index) {
+        const struct pkg_state_package* package = &context->state.packages[index];
+
+        const size_t label = strlen(package->name) + 1 + strlen(package->version) + 2;
+
+        if (label > label_width)
+            label_width = label;
+    }
 
     for (;;) {
         struct pkg_state_package* target = NULL;
@@ -1823,7 +1889,8 @@ int pkg_op_upgrade(struct pkg_context* context, char* error, size_t error_size) 
             return fail(error, error_size, "cannot resolve an upgrade for %s",
                         target->name);
 
-        if (install_one(context, &entry, entry.explicit, error, error_size) != 0)
+        if (install_one(context, &entry, entry.explicit, label_width, error,
+                        error_size) != 0)
             return -1;
 
         printf("upgraded %s to %s\n", entry.package->name, entry.version->version);
