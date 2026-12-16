@@ -415,7 +415,7 @@ static int sync_one(struct pkg_context* context, const char* repository, const c
     pkg_store_path(&context->store, "var/pkg/tmp/index.json.new", temporary,
                    sizeof temporary);
 
-    if (pkg_store_fetch(url, temporary, error, error_size) != 0)
+    if (pkg_store_fetch(url, temporary, NULL, NULL, error, error_size) != 0)
         return -1;
 
     char* text = NULL;
@@ -777,6 +777,14 @@ static void install_progress_stop(struct install_progress* progress) {
     fflush(stdout);
 
     progress->active = 0;
+}
+
+static void install_progress_download(void* context, size_t done) {
+    struct install_progress* progress = context;
+
+    progress->done = done;
+
+    install_progress_draw(progress);
 }
 
 static void install_progress_complete(struct install_progress* progress) {
@@ -1330,8 +1338,24 @@ static int install_one(struct pkg_context* context, const struct plan_entry* ent
     if (validate_state_directories(context->store.root, error, error_size) != 0)
         return -1;
 
-    if (pkg_store_fetch(archive_url, transaction.archive, error, error_size) != 0)
+    struct install_progress download = {0};
+
+    const int download_bar = entry->version->size != 0;
+
+    if (download_bar)
+        install_progress_start(&download, entry->package->name, entry->version->version,
+                               label_width, (size_t) entry->version->size);
+
+    if (pkg_store_fetch(archive_url, transaction.archive,
+                        download_bar ? install_progress_download : NULL,
+                        download_bar ? &download : NULL, error, error_size) != 0) {
+        install_progress_stop(&download);
+
         return -1;
+    }
+
+    if (download_bar)
+        install_progress_complete(&download);
 
     char digest[PKG_SHA256_HEX_SIZE];
 

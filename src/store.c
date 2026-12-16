@@ -67,7 +67,8 @@ int pkg_store_mkdirs(const char* path, char* error, size_t error_size) {
     return 0;
 }
 
-static int copy_file(const char* source, const char* destination, char* error,
+static int copy_file(const char* source, const char* destination,
+                     pkg_progress_fn progress, void* progress_context, char* error,
                      size_t error_size) {
     FILE* input = fopen(source, "rb");
     if (input == NULL)
@@ -82,6 +83,7 @@ static int copy_file(const char* source, const char* destination, char* error,
 
     unsigned char buffer[16384];
     size_t        got;
+    size_t        total  = 0;
     int           status = 0;
 
     while ((got = fread(buffer, 1, sizeof buffer, input)) != 0) {
@@ -90,6 +92,11 @@ static int copy_file(const char* source, const char* destination, char* error,
 
             break;
         }
+
+        total += got;
+
+        if (progress != NULL)
+            progress(progress_context, total);
     }
 
     if (ferror(input))
@@ -147,17 +154,17 @@ int pkg_store_open(struct pkg_store* store, const char* root, char* error,
     return 0;
 }
 
-int pkg_store_fetch(const char* url, const char* destination, char* error,
-                    size_t error_size) {
+int pkg_store_fetch(const char* url, const char* destination, pkg_progress_fn progress,
+                    void* progress_context, char* error, size_t error_size) {
     if (strncmp(url, "http://", 7) == 0 || strncmp(url, "https://", 8) == 0)
-        return pkg_fetch(url, destination, error, error_size);
+        return pkg_fetch(url, destination, progress, progress_context, error, error_size);
 
     const char* path = url;
 
     if (strncmp(path, "file://", 7) == 0)
         path += 7;
 
-    return copy_file(path, destination, error, error_size);
+    return copy_file(path, destination, progress, progress_context, error, error_size);
 }
 
 void pkg_store_index_url(const char* repo, const char* arch, char* out, size_t capacity) {

@@ -9,6 +9,8 @@
 struct sink {
     FILE*              file;
     unsigned long long received;
+    pkg_progress_fn    progress;
+    void*              progress_context;
     int                failed;
     int                too_large;
 };
@@ -40,6 +42,9 @@ static size_t write_body(char* data, size_t size, size_t count, void* context) {
         return 0;
     }
 
+    if (sink->progress != NULL)
+        sink->progress(sink->progress_context, (size_t) sink->received);
+
     return bytes;
 }
 
@@ -57,7 +62,8 @@ static int ensure_curl(void) {
     return initialized;
 }
 
-int pkg_fetch(const char* url, const char* path, char* error, size_t error_size) {
+int pkg_fetch(const char* url, const char* path, pkg_progress_fn progress,
+              void* progress_context, char* error, size_t error_size) {
     FILE*       file;
     CURL*       curl;
     CURLcode    result;
@@ -95,10 +101,12 @@ int pkg_fetch(const char* url, const char* path, char* error, size_t error_size)
         return -1;
     }
 
-    sink.file      = file;
-    sink.received  = 0;
-    sink.failed    = 0;
-    sink.too_large = 0;
+    sink.file             = file;
+    sink.received         = 0;
+    sink.progress         = progress;
+    sink.progress_context = progress_context;
+    sink.failed           = 0;
+    sink.too_large        = 0;
 
     curl_easy_setopt(curl, CURLOPT_URL, url);
     curl_easy_setopt(curl, CURLOPT_WRITEFUNCTION, write_body);
