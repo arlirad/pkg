@@ -701,6 +701,9 @@ static int report_width(void) {
     return 80;
 }
 
+/// Columns kept free after the closing bracket for a percentage.
+static constexpr size_t install_progress_percent_reserve = 5;
+
 struct install_progress {
     const char* name;
     const char* version;
@@ -757,7 +760,9 @@ static void install_progress_start(struct install_progress* progress, const char
     progress->done        = 0;
     progress->last_filled = (size_t) -1;
     progress->label_width = label_width;
-    progress->width       = terminal > label_width + 2 ? terminal - label_width - 2 : 1;
+    progress->width       = terminal > label_width + 2 + install_progress_percent_reserve
+                                ? terminal - label_width - 2 - install_progress_percent_reserve
+                                : 1;
     progress->active      = isatty(STDOUT_FILENO) != 0;
 
     install_progress_draw(progress);
