@@ -702,7 +702,7 @@ static int report_width(void) {
 }
 
 /// Columns kept free after the closing bracket for a percentage.
-static constexpr size_t install_progress_percent_reserve = 5;
+static const size_t install_progress_percent_reserve = 5;
 
 struct install_progress {
     const char* name;
