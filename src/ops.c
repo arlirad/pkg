@@ -9,9 +9,11 @@
 #include "tar.h"
 #include <sys/ioctl.h>
 #include <sys/stat.h>
+#include <sys/statvfs.h>
 
 #include <dirent.h>
 #include <errno.h>
+#include <fcntl.h>
 #include <stdarg.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -33,6 +35,129 @@ static int fail(char* error, size_t size, const char* format, ...) {
     }
 
     return -1;
+}
+
+/// Refuse to replace a file when its filesystem cannot also hold the incoming
+/// copy.  The backup keeps the old file alive until the transaction commits,
+/// so both copies must fit at once.
+static int require_space(const char* directory, unsigned long long needed, char* error,
+                         size_t error_size) {
+    struct statvfs info;
+
+    if (statvfs(directory, &info) != 0)
+        return fail(error, error_size, "cannot inspect free space at %s: %s", directory,
+                    strerror(errno));
+
+    const unsigned long long available =
+        (unsigned long long) info.f_bavail * (unsigned long long) info.f_frsize;
+
+    if (needed > available)
+        return fail(error, error_size,
+                    "not enough space at %s for %llu bytes: %llu available", directory,
+                    needed, available);
+
+    return 0;
+}
+
+/// rename() cannot cross filesystems.  Fall back to a faithful copy so the
+/// transaction can still keep the old file before replacing it.
+static int copy_backup(const char* source, const char* destination, char* error,
+                       size_t error_size) {
+    const int input = open(source, O_RDONLY);
+
+    if (input < 0)
+        return fail(error, error_size, "cannot open %s for backup: %s", source,
+                    strerror(errno));
+
+    struct stat info;
+
+    if (fstat(input, &info) != 0) {
+        const int saved = errno;
+
+        close(input);
+
+        return fail(error, error_size, "cannot inspect %s for backup: %s", source,
+                    strerror(saved));
+    }
+
+    const int output =
+        open(destination, O_WRONLY | O_CREAT | O_EXCL, info.st_mode & 07777);
+
+    if (output < 0) {
+        const int saved = errno;
+
+        close(input);
+
+        return fail(error, error_size, "cannot create %s for backup: %s", destination,
+                    strerror(saved));
+    }
+
+    char buffer[16384];
+    int  status = 0;
+    int  saved  = 0;
+
+    for (;;) {
+        const ssize_t got = read(input, buffer, sizeof buffer);
+
+        if (got < 0) {
+            status = -1;
+            saved  = errno;
+
+            break;
+        }
+
+        if (got == 0)
+            break;
+
+        ssize_t done = 0;
+
+        while (done < got) {
+            const ssize_t wrote = write(output, buffer + done, (size_t) (got - done));
+
+            if (wrote < 0) {
+                status = -1;
+                saved  = errno;
+
+                break;
+            }
+
+            done += wrote;
+        }
+
+        if (status != 0)
+            break;
+    }
+
+    if (status == 0 && fchmod(output, info.st_mode & 07777) != 0) {
+        status = -1;
+        saved  = errno;
+    }
+
+    if (status == 0 && fchown(output, info.st_uid, info.st_gid) != 0) {
+        status = -1;
+        saved  = errno;
+    }
+
+    if (status == 0 && fsync(output) != 0) {
+        status = -1;
+        saved  = errno;
+    }
+
+    if (close(output) != 0 && status == 0) {
+        status = -1;
+        saved  = errno;
+    }
+
+    close(input);
+
+    if (status != 0) {
+        remove(destination);
+
+        return fail(error, error_size, "cannot copy %s to %s for backup: %s", source,
+                    destination, strerror(saved));
+    }
+
+    return 0;
 }
 
 static int copy_text(char* destination, size_t capacity, const char* source) {
@@ -1065,7 +1190,12 @@ static void rollback(struct transaction* transaction) {
         pkg_store_path(&transaction->context->store, transaction->backed[index], target,
                        sizeof target);
 
-        rename(source, target);
+        if (rename(source, target) != 0 && errno == EXDEV) {
+            remove(target);
+
+            if (copy_backup(source, target, NULL, 0) == 0)
+                unlink(source);
+        }
     }
 }
 
@@ -1169,8 +1299,33 @@ static int commit(struct transaction* transaction, const struct pkg_manifest* ma
                     return -1;
             }
 
-            if (rename(target, backup) != 0)
-                return fail(error, error_size, "cannot back up %s", file->path);
+            struct stat staged_info;
+
+            if (stat(staged, &staged_info) != 0)
+                return fail(error, error_size, "cannot inspect %s: %s", staged,
+                            strerror(errno));
+
+            if (require_space(backup_root, (unsigned long long) staged_info.st_size,
+                              error, error_size) != 0)
+                return -1;
+
+            if (rename(target, backup) != 0) {
+                const int saved = errno;
+
+                if (saved == EXDEV) {
+                    if (copy_backup(target, backup, error, error_size) != 0)
+                        return -1;
+
+                    if (unlink(target) != 0)
+                        return fail(error, error_size,
+                                    "cannot remove %s after copying it to %s: %s", target,
+                                    backup, strerror(errno));
+                }
+                else {
+                    return fail(error, error_size, "cannot back up %s to %s: %s", target,
+                                backup, strerror(saved));
+                }
+            }
 
             char(*grown)[PKG_PATH_MAX] = realloc(
                 transaction->backed, (transaction->backed_count + 1) * sizeof *grown);
