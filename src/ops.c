@@ -1,6 +1,7 @@
 #include "ops.h"
 
 #include "accounts.h"
+#include "backup.h"
 #include "constraint.h"
 #include "inflate.h"
 #include "manifest.h"
@@ -9,9 +10,11 @@
 #include "tar.h"
 #include <sys/ioctl.h>
 #include <sys/stat.h>
+#include <sys/statvfs.h>
 
 #include <dirent.h>
 #include <errno.h>
+#include <fcntl.h>
 #include <stdarg.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -714,6 +717,21 @@ struct transaction {
     size_t file_count;
 };
 
+static int record_backup(struct transaction* transaction, const char* path, char* error,
+                         size_t error_size) {
+    char(*grown)[PKG_PATH_MAX] =
+        realloc(transaction->backed, (transaction->backed_count + 1) * sizeof *grown);
+
+    if (grown == NULL)
+        return fail(error, error_size, "out of memory");
+
+    transaction->backed = grown;
+
+    snprintf(transaction->backed[transaction->backed_count++], PKG_PATH_MAX, "%s", path);
+
+    return 0;
+}
+
 static int report_width(void) {
     if (!isatty(STDOUT_FILENO))
         return 0;
@@ -1065,7 +1083,21 @@ static void rollback(struct transaction* transaction) {
         pkg_store_path(&transaction->context->store, transaction->backed[index], target,
                        sizeof target);
 
-        rename(source, target);
+        if (rename(source, target) != 0 && errno == EXDEV) {
+            char temporary[PKG_STORE_PATH_MAX];
+
+            if (snprintf(temporary, sizeof temporary, "%s.pkg-rollback", target) >=
+                (int) sizeof temporary)
+                continue;
+
+            remove(temporary);
+
+            if (pkg_backup_copy(source, temporary, NULL, 0) == 0 &&
+                rename(temporary, target) == 0)
+                unlink(source);
+            else
+                remove(temporary);
+        }
     }
 }
 
@@ -1169,19 +1201,37 @@ static int commit(struct transaction* transaction, const struct pkg_manifest* ma
                     return -1;
             }
 
-            if (rename(target, backup) != 0)
-                return fail(error, error_size, "cannot back up %s", file->path);
+            if (rename(target, backup) != 0) {
+                const int saved = errno;
+                if (saved != EXDEV)
+                    return fail(error, error_size, "cannot back up %s to %s: %s", target,
+                                backup, strerror(saved));
 
-            char(*grown)[PKG_PATH_MAX] = realloc(
-                transaction->backed, (transaction->backed_count + 1) * sizeof *grown);
+                struct stat target_info;
 
-            if (grown == NULL)
-                return fail(error, error_size, "out of memory");
+                if (lstat(target, &target_info) != 0)
+                    return fail(error, error_size, "cannot inspect %s: %s", target,
+                                strerror(errno));
 
-            transaction->backed = grown;
+                if (pkg_backup_require_space(backup_root,
+                                             (unsigned long long) target_info.st_size,
+                                             error, error_size) != 0)
+                    return -1;
 
-            snprintf(transaction->backed[transaction->backed_count++], PKG_PATH_MAX, "%s",
-                     file->path);
+                if (pkg_backup_copy(target, backup, error, error_size) != 0)
+                    return -1;
+
+                if (record_backup(transaction, file->path, error, error_size) != 0)
+                    return -1;
+
+                if (unlink(target) != 0)
+                    return fail(error, error_size,
+                                "cannot remove %s after copying it to %s: %s", target,
+                                backup, strerror(errno));
+            }
+            else if (record_backup(transaction, file->path, error, error_size) != 0) {
+                return -1;
+            }
         }
 
         if (rename(staged, target) != 0)
