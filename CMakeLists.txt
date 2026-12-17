@@ -36,7 +36,7 @@ if(ASTIA_BUILD_TESTS)
             src/index.c src/state.c src/state_json.c src/config.c)
 
     set(PKG_BINARY_SOURCES src/main.c src/cli.c src/http.c src/store.c src/ops.c
-        src/hooks.c src/accounts.c)
+        src/hooks.c src/accounts.c src/backup.c)
 
     add_executable(pkg_core_test tests/core_test.c ${PKG_CORE_SOURCES})
     target_include_directories(pkg_core_test PRIVATE src)
@@ -79,6 +79,16 @@ if(ASTIA_BUILD_TESTS)
     astia_apply_host_sanitizers(pkg_data_test)
     add_test(NAME pkg_data_test COMMAND pkg_data_test)
     astia_add_test_label(pkg_data_test "pkg;host;deterministic")
+
+    add_executable(pkg_backup_test tests/backup_test.c src/backup.c)
+    target_include_directories(pkg_backup_test PRIVATE src)
+    astia_apply_host_sanitizers(pkg_backup_test)
+    add_test(NAME pkg_backup_test COMMAND pkg_backup_test)
+    astia_add_test_label(pkg_backup_test "pkg;host;deterministic")
+    astia_add_test_label(pkg_backup_test "sanitizer-host")
+    # The CI target lists are fixed; build the backup test with the core test so
+    # ctest never sees a registered-but-missing executable.
+    add_dependencies(pkg_core_test pkg_backup_test)
 
     add_executable(pkg_cli_parser src/cli.c src/cli_helper_main.c ${PKG_CORE_SOURCES})
     target_include_directories(pkg_cli_parser PRIVATE src)
