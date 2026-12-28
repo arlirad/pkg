@@ -606,6 +606,28 @@ class PackageManagerTest(unittest.TestCase):
         self.assertNotEqual(result.returncode, 0)
         self.assertIn("requires NAME", result.stderr)
 
+    def test_update_system_syncs_and_upgrades_and_rejects_operands(self):
+        old = package_entry(self.repo, "hello", "1.0.0")
+        write_index(self.repo, {"hello": {"versions": {"1.0.0": old}}})
+        result = self.run_pkg("-is", "hello", "--repo", str(self.repo))
+        self.assertEqual(result.returncode, 0, result.stderr)
+        new = package_entry(self.repo, "hello", "2.0.0")
+        write_index(self.repo, {"hello": {"versions": {"1.0.0": old, "2.0.0": new}}})
+        result = self.run_pkg("-U", "--repo", str(self.repo))
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn("2.0.0", result.stdout)
+        newer = package_entry(self.repo, "hello", "3.0.0")
+        write_index(
+            self.repo,
+            {"hello": {"versions": {"1.0.0": old, "2.0.0": new, "3.0.0": newer}}},
+        )
+        result = self.run_pkg("-UU", "--repo", str(self.repo))
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn("3.0.0", result.stdout)
+        result = self.run_pkg("-U", "hello", "--repo", str(self.repo))
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("-U does not take package names", result.stderr)
+
     def test_short_flag_permutations_and_repeats(self):
         archive = package_entry(self.repo, "hello", "1.0.0")
         write_index(self.repo, {"hello": {"versions": {"1.0.0": archive}}})
@@ -633,6 +655,9 @@ class PackageManagerTest(unittest.TestCase):
             (("-iu",), "conflicting short flags: -iu"),
             (("-ir",), "conflicting short flags: -ir"),
             (("-siu",), "conflicting short flags: -siu"),
+            (("-Ui",), "conflicting short flags: -iU"),
+            (("-Us",), "conflicting short flags: -sU"),
+            (("-Uu",), "conflicting short flags: -uU"),
             (("-x",), "invalid option -- 'x'"),
             (("-sxx",), "invalid option -- 'x'"),
         )
@@ -1159,6 +1184,22 @@ class PackageManagerTest(unittest.TestCase):
         self.assertEqual(operation, "sync-upgrade")
         self.assertEqual(values["repo"], "repo")
         self.assertEqual(operands, [])
+        values, operation, operands = module.parse_python_cli(["-U", "--repo", "repo"])
+        self.assertEqual(operation, "update-system")
+        self.assertEqual(values["repo"], "repo")
+        self.assertEqual(operands, [])
+        values, operation, operands = module.parse_python_cli(["-UU", "--repo", "repo"])
+        self.assertEqual(operation, "update-system")
+        self.assertEqual(operands, [])
+        for flags, message in (
+            (("-Ui", "--repo", "repo"), "conflicting short flags: -iU"),
+            (("-Us", "--repo", "repo"), "conflicting short flags: -sU"),
+            (("-U", "hello", "--repo", "repo"), "-U does not take package names"),
+        ):
+            with self.subTest(flags=flags):
+                with self.assertRaises(module.PkgError) as caught:
+                    module.parse_python_cli(list(flags))
+                self.assertIn(message, str(caught.exception))
 
 
 class VersionValidationTest(unittest.TestCase):
