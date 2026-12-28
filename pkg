@@ -1437,11 +1437,13 @@ def validate_operands(operation, operands):
         if len(operands) != 1:
             fail("-r requires NAME")
         check_name(operands[0])
-    elif operation in ("sync", "sync-upgrade", "upgrade", "list", "status") and operands:
+    elif operation in ("sync", "sync-upgrade", "upgrade", "update-system", "list", "status") and operands:
         if operation == "sync-upgrade":
             fail("-su does not take package names")
         if operation == "upgrade":
             fail("-u does not take package names")
+        if operation == "update-system":
+            fail("-U does not take package names")
         if operation == "sync":
             fail("-s does not take package names")
         if operation == "list":
@@ -1449,19 +1451,21 @@ def validate_operands(operation, operands):
         fail("-q does not take package names")
 
 
-SHORT_ACTIONS = frozenset("sirulq")
-SHORT_ACTION_ORDER = ("s", "i", "r", "u", "l", "q")
+SHORT_ACTIONS = frozenset("sirulqU")
+SHORT_ACTION_ORDER = ("s", "i", "r", "u", "l", "q", "U")
 
 USAGE = """Usage: pkg [OPTION]... OPERATION [OPERAND]...
 
-OPERATION is one of -s, -i, -r, -u, -l or -q; -s combines with -i or -u as
--si and -su.  Options and operands may appear in any order; everything after
-'--' is an operand verbatim.
+OPERATION is one of -s, -i, -r, -u, -U, -l or -q; -s combines with -i or -u
+as -si and -su.  -U syncs every configured repository and then upgrades all
+installed packages.  Options and operands may appear in any order; everything
+after '--' is an operand verbatim.
 
   -s                  sync every configured repository
   -i NAME [VERSION]   install a package or group
   -r NAME             remove an installed package
   -u                  upgrade installed packages
+  -U                  sync repositories and upgrade all installed packages
   -l                  list installed packages
   -q                  show the package root status
       --root DIR      package root (default: build/tmp/pkg-root)
@@ -1472,6 +1476,7 @@ OPERATION is one of -s, -i, -r, -u, -l or -q; -s combines with -i or -u as
 
   pkg -s --repo ./repository
   pkg -i hello 1.2.3
+  pkg -U --repo ./repository
   pkg -l
 """
 
@@ -1489,6 +1494,7 @@ def normalize_actions(actions):
         frozenset("q"): "status",
         frozenset("si"): "sync-install",
         frozenset("su"): "sync-upgrade",
+        frozenset("U"): "update-system",
     }
     operation = operations.get(present)
     if operation is None:
@@ -1505,7 +1511,7 @@ def parse_python_cli(argv):
     }
     try:
         options, operands = getopt.gnu_getopt(
-            argv, "sirulqhV", ["root=", "repo=", "arch=", "help", "version"]
+            argv, "sirulqUhV", ["root=", "repo=", "arch=", "help", "version"]
         )
     except getopt.GetoptError as exc:
         option = exc.opt or ""
@@ -1541,9 +1547,9 @@ def parse_python_cli(argv):
         return values, "version", []
     operation = normalize_actions(actions)
     if operation is None:
-        fail("an operation is required (use -s, -i, -r, -u, -l, or -q)")
+        fail("an operation is required (use -s, -i, -r, -u, -U, -l, or -q)")
     validate_operands(operation, operands)
-    if operation in ("sync", "sync-install", "sync-upgrade") and not values["repo"]:
+    if operation in ("sync", "sync-install", "sync-upgrade", "update-system") and not values["repo"]:
         fail(f"{short_operation(operation)} requires --repo")
     return values, operation, operands
 
@@ -1597,7 +1603,7 @@ def parse_cli(argv):
     if operation in ("help", "version"):
         return values, operation, []
     validate_operands(operation, operands)
-    if operation in ("sync", "sync-install", "sync-upgrade") and not values["repo"]:
+    if operation in ("sync", "sync-install", "sync-upgrade", "update-system") and not values["repo"]:
         fail(f"{short_operation(operation)} requires --repo")
     return values, operation, operands
 
@@ -1612,6 +1618,7 @@ def short_operation(operation):
         "status": "-q",
         "sync-install": "-si",
         "sync-upgrade": "-su",
+        "update-system": "-U",
     }.get(operation, operation)
 
 
@@ -1633,7 +1640,7 @@ def main(argv):
         elif operation == "sync-install":
             sync(root, values["repo"])
             install(root, operands[0], operands[1] if len(operands) == 2 else None, architecture)
-        elif operation == "sync-upgrade":
+        elif operation in ("sync-upgrade", "update-system"):
             sync(root, values["repo"])
             upgrade(root, architecture)
         elif operation == "upgrade":

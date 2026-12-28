@@ -441,6 +441,58 @@ def main():
     with open(os.path.join(upgrade_root, "bin/tool"), encoding="utf-8") as handle:
         check(handle.read() == "two\n", "upgrade kept the old file content")
 
+    # -U syncs the repositories and upgrades every installed package.
+    update_root = os.path.join(work, "update-root")
+    os.makedirs(update_root)
+    update_packages = [
+        ("tool", "1.0.0",
+         build_package(repo, "tool", "1.0.0", [("bin/tool", b"one\n")])),
+        ("helper", "1.0.0",
+         build_package(repo, "helper", "1.0.0", [("bin/helper", b"v1\n")])),
+    ]
+    write_index(repo, update_packages)
+    result = run(update_root, "--config", config, "--arch", ARCH, "-s", "--repo",
+                 "local")
+    check(result.returncode == 0, f"update-root sync failed: {result.stderr}")
+    result = run(update_root, "-i", "tool")
+    check(result.returncode == 0, f"tool install failed: {result.stderr}")
+    result = run(update_root, "-i", "helper")
+    check(result.returncode == 0, f"helper install failed: {result.stderr}")
+    update_packages = [
+        ("tool", "2.0.0",
+         build_package(repo, "tool", "2.0.0", [("bin/tool", b"two\n")])),
+        ("helper", "2.0.0",
+         build_package(repo, "helper", "2.0.0", [("bin/helper", b"v2\n")])),
+    ]
+    write_index(repo, update_packages)
+    result = run(update_root, "--config", config, "--arch", ARCH, "-U", "--repo",
+                 "local")
+    check(result.returncode == 0, f"-U update failed: {result.stderr}")
+    with open(os.path.join(update_root, "bin/tool"), encoding="utf-8") as handle:
+        check(handle.read() == "two\n", "-U did not upgrade tool")
+    with open(os.path.join(update_root, "bin/helper"), encoding="utf-8") as handle:
+        check(handle.read() == "v2\n", "-U did not upgrade helper")
+    update_packages.append(
+        ("tool", "3.0.0",
+         build_package(repo, "tool", "3.0.0", [("bin/tool", b"three\n")])))
+    write_index(repo, update_packages)
+    result = run(update_root, "--config", config, "--arch", ARCH, "-UU")
+    check(result.returncode == 0, f"-UU update failed: {result.stderr}")
+    with open(os.path.join(update_root, "bin/tool"), encoding="utf-8") as handle:
+        check(handle.read() == "three\n", "-UU did not upgrade tool")
+    result = run(update_root, "--config", config, "--arch", ARCH, "-U", "tool")
+    check(result.returncode != 0, "-U must reject package operands")
+    check("-U does not take package names" in result.stderr,
+          f"wrong -U operand diagnostic: {result.stderr}")
+    result = run(update_root, "--config", config, "--arch", ARCH, "-Ui")
+    check(result.returncode != 0, "-Ui must conflict")
+    check("conflicting short flags: -iU" in result.stderr,
+          f"wrong -Ui diagnostic: {result.stderr}")
+    result = run(update_root, "--config", config, "--arch", ARCH, "-Us")
+    check(result.returncode != 0, "-Us must conflict")
+    check("conflicting short flags: -sU" in result.stderr,
+          f"wrong -Us diagnostic: {result.stderr}")
+
     print("e2e: ok")
     shutil.rmtree(work)
 

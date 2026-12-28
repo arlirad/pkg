@@ -32,15 +32,19 @@ one short operation flag per command:
   take `--repo`. Each package is a separate transactional upgrade; a later
   failure does not undo an earlier package transaction.
 * `-su` syncs, then performs the `-u` upgrade.
+* `-U` syncs every configured repository (or the one named by `--repo`), then
+  upgrades every installed package; it takes no operands.
 * `-l` lists installed packages.
 * `-q` shows the package root status.
 
 Short operation flags are parsed character by character. Repeated flags are
 normalized away, and `-si`, `-is`, `-s -i`, and `-i -s` all mean sync followed
-by install; `-u` uses the cached repository without syncing, while `-su` and
-`-us` mean sync followed by upgrade. Conflicting or unknown flags and extra
-operands fail before any package operation. There are no full-word operation
-commands: `install`, `sync`, `list` and friends are ordinary package names.
+by install; `-u` uses the cached repository without syncing, while `-su`,
+`-us`, and `-U` mean sync followed by upgrade. `-U` is a standalone operation:
+combining it with another operation flag conflicts. Conflicting or unknown
+flags and extra operands fail before any package operation. There are no
+full-word operation commands: `install`, `sync`, `list` and friends are
+ordinary package names.
 
 Options may follow operands (GNU permutation). Everything after `--` is an
 operand verbatim; this also covers operands that begin with `-`. Package names
@@ -66,6 +70,7 @@ dimensions, not architecture fallbacks.
 ./pkg/pkg --root build/tmp/pkg-root -si hello --repo ./repository
 ./pkg/pkg --root build/tmp/pkg-root -u
 ./pkg/pkg --root build/tmp/pkg-root -su --repo ./repository
+./pkg/pkg --root build/tmp/pkg-root -U --repo ./repository
 ./pkg/pkg --root build/tmp/pkg-root -l
 ./pkg/pkg --root build/tmp/pkg-root -q
 ./pkg/pkg --root build/tmp/pkg-root -r hello

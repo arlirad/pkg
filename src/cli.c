@@ -23,15 +23,16 @@ enum {
 };
 
 enum {
-    PKG_ACTION_SYNC    = 1u << 0,
-    PKG_ACTION_INSTALL = 1u << 1,
-    PKG_ACTION_REMOVE  = 1u << 2,
-    PKG_ACTION_UPGRADE = 1u << 3,
-    PKG_ACTION_LIST    = 1u << 4,
-    PKG_ACTION_STATUS  = 1u << 5,
+    PKG_ACTION_SYNC          = 1u << 0,
+    PKG_ACTION_INSTALL       = 1u << 1,
+    PKG_ACTION_REMOVE        = 1u << 2,
+    PKG_ACTION_UPGRADE       = 1u << 3,
+    PKG_ACTION_LIST          = 1u << 4,
+    PKG_ACTION_STATUS        = 1u << 5,
+    PKG_ACTION_UPDATE_SYSTEM = 1u << 6,
 };
 
-static const char option_string[] = ":sirulqhV";
+static const char option_string[] = ":sirulqUhV";
 
 static const struct option long_options[] = {
     {"root", required_argument, NULL, PKG_OPT_ROOT},
@@ -51,6 +52,7 @@ static const cu_option help_options[] = {
     {'i', NULL, "NAME [VERSION]", "install a package or group"},
     {'r', NULL, "NAME", "remove an installed package"},
     {'u', NULL, NULL, "upgrade installed packages"},
+    {'U', NULL, NULL, "sync repositories and upgrade all installed packages"},
     {'l', NULL, NULL, "list installed packages"},
     {'q', NULL, NULL, "show the package root status"},
     {0, "root", "DIR", "package root (default: /)"},
@@ -65,12 +67,14 @@ static const cu_option help_options[] = {
 };
 
 static const char usage_details[] =
-    "OPERATION is one of -s, -i, -r, -u, -l or -q; -s combines with -i or -u\n"
-    "as -si and -su.  Options and operands may appear in any order; everything\n"
-    "after '--' is an operand verbatim.\n"
+    "OPERATION is one of -s, -i, -r, -u, -U, -l or -q; -s combines with -i or -u\n"
+    "as -si and -su.  -U syncs every configured repository and then upgrades all\n"
+    "installed packages.  Options and operands may appear in any order;\n"
+    "everything after '--' is an operand verbatim.\n"
     "\n"
     "  pkg -s --repo ./repository\n"
     "  pkg -i hello 1.2.3\n"
+    "  pkg -U --repo ./repository\n"
     "  pkg -l";
 
 int pkg_print_help(void) {
@@ -95,6 +99,9 @@ static const char* operation_flag(const char* operation) {
     if (strcmp(operation, "upgrade") == 0)
         return "-u";
 
+    if (strcmp(operation, "update-system") == 0)
+        return "-U";
+
     if (strcmp(operation, "list") == 0)
         return "-l";
 
@@ -111,7 +118,7 @@ static const char* operation_flag(const char* operation) {
 }
 
 static const char* normalize_actions(unsigned mask) {
-    static const char order[] = "sirulq";
+    static const char order[] = "sirulqU";
 
     char   text[sizeof order] = {0};
     size_t used               = 0;
@@ -138,6 +145,8 @@ static const char* normalize_actions(unsigned mask) {
         return "list";
     case PKG_ACTION_STATUS:
         return "status";
+    case PKG_ACTION_UPDATE_SYSTEM:
+        return "update-system";
     case PKG_ACTION_SYNC | PKG_ACTION_INSTALL:
         return "sync-install";
     case PKG_ACTION_SYNC | PKG_ACTION_UPGRADE:
@@ -184,6 +193,9 @@ static int validate_operands(const char* operation, int count, char* const* oper
 
     if (strcmp(operation, "upgrade") == 0)
         return pkg_fail("-u does not take package names");
+
+    if (strcmp(operation, "update-system") == 0)
+        return pkg_fail("-U does not take package names");
 
     if (strcmp(operation, "sync") == 0)
         return pkg_fail("-s does not take package names");
@@ -293,6 +305,10 @@ int pkg_parse_cli(int argc, char** argv, struct pkg_command* out) {
             actions |= PKG_ACTION_STATUS;
 
             break;
+        case 'U':
+            actions |= PKG_ACTION_UPDATE_SYSTEM;
+
+            break;
         case 'h':
             help = 1;
 
@@ -385,7 +401,7 @@ int pkg_parse_cli(int argc, char** argv, struct pkg_command* out) {
         if (actions != 0)
             return 1;
 
-        pkg_fail("an operation is required (use -s, -i, -r, -u, -l, or -q)");
+        pkg_fail("an operation is required (use -s, -i, -r, -u, -U, -l, or -q)");
         cu_try_help("pkg");
 
         return 1;

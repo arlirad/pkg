@@ -97,7 +97,8 @@ int main(int argc, char** argv) {
     else if (strcmp(command.operation, "upgrade") == 0) {
         status = pkg_op_upgrade(&context, error, sizeof error) == 0 ? 0 : 1;
     }
-    else if (strcmp(command.operation, "sync-upgrade") == 0) {
+    else if (strcmp(command.operation, "sync-upgrade") == 0 ||
+             strcmp(command.operation, "update-system") == 0) {
         if (pkg_op_sync(&context, command.repo, arch, error, sizeof error) == 0)
             status = pkg_op_upgrade(&context, error, sizeof error) == 0 ? 0 : 1;
     }
@@ -114,7 +115,8 @@ int main(int argc, char** argv) {
     const int installish = strcmp(command.operation, "install") == 0 ||
                            strcmp(command.operation, "sync-install") == 0 ||
                            strcmp(command.operation, "upgrade") == 0 ||
-                           strcmp(command.operation, "sync-upgrade") == 0;
+                           strcmp(command.operation, "sync-upgrade") == 0 ||
+                           strcmp(command.operation, "update-system") == 0;
 
     if (status == 0 && installish && !command.no_hooks) {
         if (pkg_hooks_run(&context, context.changed_upgrade != 0 ? "upgrade" : "install",
