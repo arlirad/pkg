@@ -165,6 +165,7 @@ static void test_index() {
 
     const struct pkg_index_version* first =
         pkg_index_find_version(package, "1.0.0");
+
     assert(first != NULL && first->drive_count == 2);
     assert(strcmp(first->drives[0].bus, "pci") == 0);
     assert(strcmp(first->drives[0].vendor, "0x8086") == 0);
@@ -173,20 +174,27 @@ static void test_index() {
     assert(strcmp(first->drives[1].class_id, "0xff") == 0);
 
     const char* cache_path = "pkg_drives_test.tmp";
+
     assert(pkg_index_write(&index, cache_path, error, sizeof error) == 0);
     pkg_index_free(&index);
 
     FILE* cache_file = fopen(cache_path, "rb");
+
     assert(cache_file != NULL);
+
     char   cache[4096];
     size_t cache_length = fread(cache, 1, sizeof cache - 1, cache_file);
+
     cache[cache_length] = '\0';
+
     fclose(cache_file);
     remove(cache_path);
 
     assert(pkg_index_parse(cache, cache_length, &index, error, sizeof error) == 0);
+
     package = pkg_index_find(&index, "hello");
     first = package == NULL ? NULL : pkg_index_find_version(package, "1.0.0");
+
     assert(first != NULL && first->drive_count == 2);
     assert(strcmp(first->drives[0].vendor, "0x8086") == 0);
     assert(strcmp(first->drives[1].class_id, "0xff") == 0);
@@ -256,6 +264,7 @@ static void test_groups() {
     pkg_index_free(&index);
 
     FILE* file = fopen(path, "rb");
+
     assert(file != NULL);
 
     char   written[4096];

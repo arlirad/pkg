@@ -94,6 +94,7 @@ static int parse_drive_uint(const struct pkg_json_value* value, unsigned long lo
     if (value->type == pkg_json_integer) {
         if (value->integer < 0)
             return fail(error, error_size, "drive field must not be negative");
+
         number = (unsigned long long) value->integer;
     } else if (value->type == pkg_json_string) {
         if (value->text[0] == '\0' || value->text[0] == '-')
@@ -150,6 +151,7 @@ static int parse_one_drive(const struct pkg_json_value* entry, struct pkg_drive*
     for (const struct pkg_json_value* member = entry->first; member != NULL;
          member                              = member->next) {
         const char* key = member->key;
+
         const int known =
             key != NULL &&
             (strcmp(key, "bus") == 0 || strcmp(key, "vendor") == 0 ||
@@ -162,7 +164,6 @@ static int parse_one_drive(const struct pkg_json_value* entry, struct pkg_drive*
     }
 
     const struct pkg_json_value* modalias = pkg_json_member(entry, "modalias");
-
     if (modalias != NULL) {
         const char* text = pkg_json_as_string(modalias);
 
@@ -504,7 +505,6 @@ int pkg_index_parse(const char* text, size_t length, struct pkg_index* out, char
     }
 
     const struct pkg_json_value* groups = pkg_json_member(root, "groups");
-
     if (groups != NULL) {
         if (groups->type != pkg_json_object) {
             pkg_json_free(&document);
@@ -718,13 +718,17 @@ int pkg_index_write(const struct pkg_index* index, const char* path, char* error
 
                     if (drive->modalias[0] != '\0') {
                         fputs("\"modalias\": \"", file);
+
                         failed = write_escaped(file, drive->modalias) != 0;
+
                         fputs("\"}", file);
                         continue;
                     }
 
                     fputs("\"bus\": \"", file);
+
                     failed = write_escaped(file, drive->bus) != 0;
+
                     fputs("\"", file);
 
 #define WRITE_DRIVE_FIELD(name, field)                                             \
@@ -773,13 +777,17 @@ int pkg_index_write(const struct pkg_index* index, const char* path, char* error
 
             fputs(group_index == 0 ? "\n" : ",\n", file);
             fputs("    \"", file);
+
             failed = write_escaped(file, group->name) != 0;
+
             fputs("\": [", file);
 
             for (size_t member = 0; member < group->member_count; ++member) {
                 fputs(member == 0 ? "\n" : ",\n", file);
                 fputs("      \"", file);
+
                 failed = failed || write_escaped(file, group->members[member]) != 0;
+
                 fputs("\"", file);
             }
 
