@@ -2,6 +2,7 @@
 
 #include "json.h"
 
+#include <errno.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -85,11 +86,194 @@ static int parse_dependencies(const struct pkg_json_value* list,
     return 0;
 }
 
+static int parse_drive_uint(const struct pkg_json_value* value, unsigned long long maximum,
+                             int width, char* out, size_t capacity, const char* field,
+                             char* error, size_t error_size) {
+    unsigned long long number = 0;
+
+    if (value->type == pkg_json_integer) {
+        if (value->integer < 0)
+            return fail(error, error_size, "drive field must not be negative");
+        number = (unsigned long long) value->integer;
+    } else if (value->type == pkg_json_string) {
+        if (value->text[0] == '\0' || value->text[0] == '-')
+            return fail(error, error_size, "invalid drive field");
+
+        char* end = NULL;
+
+        errno = 0;
+        number    = strtoull(value->text, &end, 0);
+
+        if (errno != 0 || end == value->text || *end != '\0')
+            return fail(error, error_size, "invalid drive field");
+    } else {
+        return fail(error, error_size, "drive field must be a string or integer");
+    }
+
+    if (number > maximum)
+        return fail(error, error_size, "drive field out of range");
+
+    char text[32];
+
+    snprintf(text, sizeof text, width == 4 ? "0x%04llx" : "0x%02llx", number);
+
+    if (copy_text(out, capacity, text) != 0)
+        return fail(error, error_size, "drive field is too long");
+
+    (void) field;
+
+    return 0;
+}
+
+static int valid_drive_modalias(const char* text) {
+    for (const char* at = text; *at != '\0'; ++at) {
+        const char value = *at;
+        const int allowed =
+            (value >= 'a' && value <= 'z') || (value >= 'A' && value <= 'Z') ||
+            (value >= '0' && value <= '9') || value == '.' || value == '_' ||
+            value == ':' || value == '*' || value == '?' || value == '[' ||
+            value == ']' || value == '!' || value == '+' || value == '/' ||
+            value == '-';
+
+        if (!allowed)
+            return 0;
+    }
+
+    return 1;
+}
+
+static int parse_one_drive(const struct pkg_json_value* entry, struct pkg_drive* drive,
+                           char* error, size_t error_size) {
+    if (entry->type != pkg_json_object)
+        return fail(error, error_size, "each drive entry must be an object");
+
+    for (const struct pkg_json_value* member = entry->first; member != NULL;
+         member                              = member->next) {
+        const char* key = member->key;
+        const int known =
+            key != NULL &&
+            (strcmp(key, "bus") == 0 || strcmp(key, "vendor") == 0 ||
+             strcmp(key, "device") == 0 || strcmp(key, "class") == 0 ||
+             strcmp(key, "subclass") == 0 || strcmp(key, "prog-if") == 0 ||
+             strcmp(key, "modalias") == 0);
+
+        if (!known)
+            return fail(error, error_size, "unknown key in drive entry");
+    }
+
+    const struct pkg_json_value* modalias = pkg_json_member(entry, "modalias");
+
+    if (modalias != NULL) {
+        const char* text = pkg_json_as_string(modalias);
+
+        if (text == NULL || text[0] == '\0' || !valid_drive_modalias(text) ||
+            copy_text(drive->modalias, sizeof drive->modalias, text) != 0)
+            return fail(error, error_size, "invalid drive modalias");
+
+        if (pkg_json_count(entry) != 1)
+            return fail(error, error_size,
+                        "drive modalias cannot be combined with other keys");
+
+        return 0;
+    }
+
+    const struct pkg_json_value* bus = pkg_json_member(entry, "bus");
+    const char*                  bus_text = pkg_json_as_string(bus);
+
+    if (bus_text == NULL ||
+        (strcmp(bus_text, "pci") != 0 && strcmp(bus_text, "usb") != 0 &&
+         strcmp(bus_text, "platform") != 0))
+        return fail(error, error_size, "invalid drive bus");
+
+    if (copy_text(drive->bus, sizeof drive->bus, bus_text) != 0)
+        return fail(error, error_size, "drive bus is too long");
+
+    if (strcmp(bus_text, "platform") == 0 && pkg_json_count(entry) != 1)
+        return fail(error, error_size, "only bus is supported for platform drives");
+
+    const struct pkg_json_value* vendor = pkg_json_member(entry, "vendor");
+    const struct pkg_json_value* device = pkg_json_member(entry, "device");
+    const struct pkg_json_value* class_id = pkg_json_member(entry, "class");
+    const struct pkg_json_value* subclass = pkg_json_member(entry, "subclass");
+    const struct pkg_json_value* prog_if = pkg_json_member(entry, "prog-if");
+
+    if (vendor != NULL &&
+        parse_drive_uint(vendor, 0xFFFF, 4, drive->vendor, sizeof drive->vendor,
+                         "vendor", error, error_size) != 0)
+        return -1;
+
+    if (device != NULL &&
+        parse_drive_uint(device, 0xFFFF, 4, drive->device, sizeof drive->device,
+                         "device", error, error_size) != 0)
+        return -1;
+
+    if (class_id != NULL &&
+        parse_drive_uint(class_id, 0xFF, 2, drive->class_id, sizeof drive->class_id,
+                         "class", error, error_size) != 0)
+        return -1;
+
+    if (subclass != NULL &&
+        parse_drive_uint(subclass, 0xFF, 2, drive->subclass, sizeof drive->subclass,
+                         "subclass", error, error_size) != 0)
+        return -1;
+
+    if (prog_if != NULL &&
+        parse_drive_uint(prog_if, 0xFF, 2, drive->prog_if, sizeof drive->prog_if,
+                         "prog-if", error, error_size) != 0)
+        return -1;
+
+    return 0;
+}
+
+static int same_drive(const struct pkg_drive* left, const struct pkg_drive* right) {
+    return strcmp(left->bus, right->bus) == 0 &&
+           strcmp(left->vendor, right->vendor) == 0 &&
+           strcmp(left->device, right->device) == 0 &&
+           strcmp(left->class_id, right->class_id) == 0 &&
+           strcmp(left->subclass, right->subclass) == 0 &&
+           strcmp(left->prog_if, right->prog_if) == 0 &&
+           strcmp(left->modalias, right->modalias) == 0;
+}
+
+static int parse_drives(const struct pkg_json_value* list,
+                        struct pkg_index_version* version, char* error,
+                        size_t error_size) {
+    if (list == NULL)
+        return 0;
+
+    if (list->type != pkg_json_array)
+        return fail(error, error_size, "drives must be an array");
+
+    for (const struct pkg_json_value* entry = list->first; entry != NULL;
+         entry                              = entry->next) {
+        struct pkg_drive drive = {0};
+
+        if (parse_one_drive(entry, &drive, error, error_size) != 0)
+            return -1;
+
+        for (size_t index = 0; index < version->drive_count; ++index) {
+            if (same_drive(&version->drives[index], &drive))
+                return fail(error, error_size, "duplicate drive entry");
+        }
+
+        struct pkg_drive* grown =
+            realloc(version->drives, (version->drive_count + 1) * sizeof *grown);
+        if (grown == NULL)
+            return fail(error, error_size, "out of memory");
+
+        version->drives                        = grown;
+        version->drives[version->drive_count++] = drive;
+    }
+
+    return 0;
+}
+
 void pkg_index_free(struct pkg_index* index) {
     for (size_t package = 0; package < index->package_count; ++package) {
         for (size_t version = 0; version < index->packages[package].version_count;
              ++version) {
             free(index->packages[package].versions[version].dependencies);
+            free(index->packages[package].versions[version].drives);
         }
 
         free(index->packages[package].versions);
@@ -263,6 +447,7 @@ int pkg_index_parse(const char* text, size_t length, struct pkg_index* out, char
             if (source != NULL &&
                 copy_text(record.index_url, sizeof record.index_url, source) != 0) {
                 free(record.dependencies);
+                free(record.drives);
                 pkg_json_free(&document);
                 pkg_index_free(out);
 
@@ -272,6 +457,17 @@ int pkg_index_parse(const char* text, size_t length, struct pkg_index* out, char
             if (parse_dependencies(pkg_json_member(version, "dependencies"), &record,
                                    error, error_size) != 0) {
                 free(record.dependencies);
+                free(record.drives);
+                pkg_json_free(&document);
+                pkg_index_free(out);
+
+                return -1;
+            }
+
+            if (parse_drives(pkg_json_member(version, "drives"), &record, error,
+                             error_size) != 0) {
+                free(record.dependencies);
+                free(record.drives);
                 pkg_json_free(&document);
                 pkg_index_free(out);
 
@@ -282,6 +478,7 @@ int pkg_index_parse(const char* text, size_t length, struct pkg_index* out, char
                 realloc(package.versions, (package.version_count + 1) * sizeof *grown);
             if (grown == NULL) {
                 free(record.dependencies);
+                free(record.drives);
                 pkg_json_free(&document);
                 pkg_index_free(out);
 
@@ -507,7 +704,54 @@ int pkg_index_write(const struct pkg_index* index, const char* path, char* error
             if (!failed && version->dependency_count != 0)
                 fputs("\n          ", file);
 
-            fputs("]\n        }", file);
+            fputs("]", file);
+
+            if (!failed && version->drive_count != 0) {
+                fputs(",\n          \"drives\": [", file);
+
+                for (size_t drive_index = 0;
+                     !failed && drive_index < version->drive_count; ++drive_index) {
+                    const struct pkg_drive* drive = &version->drives[drive_index];
+
+                    fputs(drive_index == 0 ? "\n            {" : ",\n            {",
+                          file);
+
+                    if (drive->modalias[0] != '\0') {
+                        fputs("\"modalias\": \"", file);
+                        failed = write_escaped(file, drive->modalias) != 0;
+                        fputs("\"}", file);
+                        continue;
+                    }
+
+                    fputs("\"bus\": \"", file);
+                    failed = write_escaped(file, drive->bus) != 0;
+                    fputs("\"", file);
+
+#define WRITE_DRIVE_FIELD(name, field)                                             \
+    if (!failed && drive->field[0] != '\0') {                                      \
+        fputs(", \"" name "\": \"", file);                                      \
+        failed = write_escaped(file, drive->field) != 0;                           \
+        fputs("\"", file);                                                        \
+    }
+
+                    WRITE_DRIVE_FIELD("vendor", vendor)
+                    WRITE_DRIVE_FIELD("device", device)
+                    WRITE_DRIVE_FIELD("class", class_id)
+                    WRITE_DRIVE_FIELD("subclass", subclass)
+                    WRITE_DRIVE_FIELD("prog-if", prog_if)
+
+#undef WRITE_DRIVE_FIELD
+
+                    fputs("}", file);
+                }
+
+                if (!failed)
+                    fputs("\n          ", file);
+
+                fputs("]", file);
+            }
+
+            fputs("\n        }", file);
         }
 
         if (!failed && package->version_count != 0)
