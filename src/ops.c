@@ -378,6 +378,8 @@ static int merge_index(struct pkg_index* target, struct pkg_index* source, char*
 
             candidate->dependencies     = NULL;
             candidate->dependency_count = 0;
+            candidate->drives           = NULL;
+            candidate->drive_count      = 0;
         }
     }
 

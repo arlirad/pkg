@@ -6,6 +6,21 @@
 
 #include <stddef.h>
 
+#define PKG_DRIVE_MODALIAS_MAX 128
+
+/// One hardware match advertised by a driver package.  Entries are
+/// alternatives; fields inside an entry are ANDed.  `modalias` is exclusive
+/// with the structured fields.
+struct pkg_drive {
+    char bus[16];
+    char vendor[16];
+    char device[16];
+    char class_id[16];
+    char subclass[16];
+    char prog_if[16];
+    char modalias[PKG_DRIVE_MODALIAS_MAX];
+};
+
 struct pkg_index_version {
     char version[PKG_VERSION_TEXT_MAX];
     /// Index URL this version came from.  Written into the cached merged index
@@ -17,6 +32,8 @@ struct pkg_index_version {
     unsigned long long     size;
     struct pkg_dependency* dependencies;
     size_t                 dependency_count;
+    struct pkg_drive*      drives;
+    size_t                 drive_count;
 };
 
 struct pkg_index_package {

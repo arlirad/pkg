@@ -36,7 +36,8 @@ index and their names are derived, never stored:
           "compression": "gzip",
           "sha256": "64 lowercase hex",
           "size": 456,
-          "dependencies": [{"name": "libc", "constraint": ">=1.0.0, <2.0.0"}]
+          "dependencies": [{"name": "libc", "constraint": ">=1.0.0, <2.0.0"}],
+          "drives": [{"bus": "pci", "vendor": "0x8086", "device": "0x24fd"}]
         }
       }
     }
@@ -48,6 +49,16 @@ index and their names are derived, never stored:
 `compression` is `gzip` today (the only decoder the image ships); an unknown
 value is an error, not a guess.  `size` and `sha256` describe the compressed
 archive.
+
+### Hardware matches
+
+An optional `drives` array marks a driver package as matching hardware.  The
+entries use the module manifest `match` schema: entries are alternatives,
+fields inside one entry are ANDed, omitted fields are wildcards, and
+`modalias` is exclusive with the structured fields.  Values are strings
+(`"0x8086"`, `"0x24fd"`, `"0xff"`) or integers, normalized to lowercase
+hexadecimal strings when published.  `astia-install` can compare detected
+PCI/USB/platform devices against these entries to choose driver packages.
 
 ### Groups
 
@@ -83,6 +94,7 @@ must be packages in the same index.  `tools/make-index.py` in
   "license": "MIT",
   "installed_size": 456,
   "dependencies": [{"name": "libc", "constraint": ">=1.0.0"}],
+  "drives": [{"bus": "pci", "vendor": "0x8086", "device": "0x24fd"}],
   "files": [
     {"path": "bin/hello", "type": "file", "mode": 493, "size": 40,
      "sha256": "64 lowercase hex"},

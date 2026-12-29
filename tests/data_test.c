@@ -119,7 +119,9 @@ static void test_index() {
         "   \"1.0.0\": {\"compression\": \"gzip\","
         "    \"sha256\": "
         "\"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\","
-        "    \"size\": 10, \"dependencies\": []},"
+        "    \"size\": 10, \"dependencies\": [], \"drives\": ["
+        "      {\"bus\": \"pci\", \"vendor\": \"0x8086\", \"device\": \"0x24fd\"},"
+        "      {\"bus\": \"usb\", \"class\": 255}]},"
         "   \"1.1.0\": {\"compression\": \"gzip\","
         "    \"sha256\": "
         "\"bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb\","
@@ -161,6 +163,41 @@ static void test_index() {
     assert(pkg_index_best(package, NULL) != NULL);
     assert(strcmp(pkg_index_best(package, NULL)->version, "2.0.0-rc.1") == 0);
 
+    const struct pkg_index_version* first = pkg_index_find_version(package, "1.0.0");
+
+    assert(first != NULL && first->drive_count == 2);
+    assert(strcmp(first->drives[0].bus, "pci") == 0);
+    assert(strcmp(first->drives[0].vendor, "0x8086") == 0);
+    assert(strcmp(first->drives[0].device, "0x24fd") == 0);
+    assert(strcmp(first->drives[1].bus, "usb") == 0);
+    assert(strcmp(first->drives[1].class_id, "0xff") == 0);
+
+    const char* cache_path = "pkg_drives_test.tmp";
+
+    assert(pkg_index_write(&index, cache_path, error, sizeof error) == 0);
+    pkg_index_free(&index);
+
+    FILE* cache_file = fopen(cache_path, "rb");
+
+    assert(cache_file != NULL);
+
+    char   cache[4096];
+    size_t cache_length = fread(cache, 1, sizeof cache - 1, cache_file);
+
+    cache[cache_length] = '\0';
+
+    fclose(cache_file);
+    remove(cache_path);
+
+    assert(pkg_index_parse(cache, cache_length, &index, error, sizeof error) == 0);
+
+    package = pkg_index_find(&index, "hello");
+    first   = package == NULL ? NULL : pkg_index_find_version(package, "1.0.0");
+
+    assert(first != NULL && first->drive_count == 2);
+    assert(strcmp(first->drives[0].vendor, "0x8086") == 0);
+    assert(strcmp(first->drives[1].class_id, "0xff") == 0);
+
     pkg_index_free(&index);
 
     const char* bad_compression =
@@ -176,6 +213,16 @@ static void test_index() {
     const char* bad_schema = "{\"schema\": 1, \"arch\": \"x86_64\", \"packages\": {}}";
 
     assert(pkg_index_parse(bad_schema, strlen(bad_schema), &index, error, sizeof error) !=
+           0);
+
+    const char* bad_drive =
+        "{\"schema\": 2, \"arch\": \"x86_64\", \"packages\": {\"x\": {\"versions\": {"
+        "\"1.0.0\": {\"compression\": \"gzip\","
+        "\"sha256\": "
+        "\"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\","
+        "\"size\": 1, \"drives\": [{\"bus\": \"platform\", \"vendor\": \"0x1\"}]}}}}}";
+
+    assert(pkg_index_parse(bad_drive, strlen(bad_drive), &index, error, sizeof error) !=
            0);
 }
 
@@ -217,6 +264,7 @@ static void test_groups() {
     pkg_index_free(&index);
 
     FILE* file = fopen(path, "rb");
+
     assert(file != NULL);
 
     char   written[4096];
