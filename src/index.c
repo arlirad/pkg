@@ -86,9 +86,10 @@ static int parse_dependencies(const struct pkg_json_value* list,
     return 0;
 }
 
-static int parse_drive_uint(const struct pkg_json_value* value, unsigned long long maximum,
-                             int width, char* out, size_t capacity, const char* field,
-                             char* error, size_t error_size) {
+static int parse_drive_uint(const struct pkg_json_value* value,
+                            unsigned long long maximum, int width, char* out,
+                            size_t capacity, const char* field, char* error,
+                            size_t error_size) {
     unsigned long long number = 0;
 
     if (value->type == pkg_json_integer) {
@@ -96,18 +97,20 @@ static int parse_drive_uint(const struct pkg_json_value* value, unsigned long lo
             return fail(error, error_size, "drive field must not be negative");
 
         number = (unsigned long long) value->integer;
-    } else if (value->type == pkg_json_string) {
+    }
+    else if (value->type == pkg_json_string) {
         if (value->text[0] == '\0' || value->text[0] == '-')
             return fail(error, error_size, "invalid drive field");
 
         char* end = NULL;
 
-        errno = 0;
-        number    = strtoull(value->text, &end, 0);
+        errno  = 0;
+        number = strtoull(value->text, &end, 0);
 
         if (errno != 0 || end == value->text || *end != '\0')
             return fail(error, error_size, "invalid drive field");
-    } else {
+    }
+    else {
         return fail(error, error_size, "drive field must be a string or integer");
     }
 
@@ -129,12 +132,11 @@ static int parse_drive_uint(const struct pkg_json_value* value, unsigned long lo
 static int valid_drive_modalias(const char* text) {
     for (const char* at = text; *at != '\0'; ++at) {
         const char value = *at;
-        const int allowed =
+        const int  allowed =
             (value >= 'a' && value <= 'z') || (value >= 'A' && value <= 'Z') ||
             (value >= '0' && value <= '9') || value == '.' || value == '_' ||
             value == ':' || value == '*' || value == '?' || value == '[' ||
-            value == ']' || value == '!' || value == '+' || value == '/' ||
-            value == '-';
+            value == ']' || value == '!' || value == '+' || value == '/' || value == '-';
 
         if (!allowed)
             return 0;
@@ -153,11 +155,10 @@ static int parse_one_drive(const struct pkg_json_value* entry, struct pkg_drive*
         const char* key = member->key;
 
         const int known =
-            key != NULL &&
-            (strcmp(key, "bus") == 0 || strcmp(key, "vendor") == 0 ||
-             strcmp(key, "device") == 0 || strcmp(key, "class") == 0 ||
-             strcmp(key, "subclass") == 0 || strcmp(key, "prog-if") == 0 ||
-             strcmp(key, "modalias") == 0);
+            key != NULL && (strcmp(key, "bus") == 0 || strcmp(key, "vendor") == 0 ||
+                            strcmp(key, "device") == 0 || strcmp(key, "class") == 0 ||
+                            strcmp(key, "subclass") == 0 || strcmp(key, "prog-if") == 0 ||
+                            strcmp(key, "modalias") == 0);
 
         if (!known)
             return fail(error, error_size, "unknown key in drive entry");
@@ -178,7 +179,7 @@ static int parse_one_drive(const struct pkg_json_value* entry, struct pkg_drive*
         return 0;
     }
 
-    const struct pkg_json_value* bus = pkg_json_member(entry, "bus");
+    const struct pkg_json_value* bus      = pkg_json_member(entry, "bus");
     const char*                  bus_text = pkg_json_as_string(bus);
 
     if (bus_text == NULL ||
@@ -192,20 +193,20 @@ static int parse_one_drive(const struct pkg_json_value* entry, struct pkg_drive*
     if (strcmp(bus_text, "platform") == 0 && pkg_json_count(entry) != 1)
         return fail(error, error_size, "only bus is supported for platform drives");
 
-    const struct pkg_json_value* vendor = pkg_json_member(entry, "vendor");
-    const struct pkg_json_value* device = pkg_json_member(entry, "device");
+    const struct pkg_json_value* vendor   = pkg_json_member(entry, "vendor");
+    const struct pkg_json_value* device   = pkg_json_member(entry, "device");
     const struct pkg_json_value* class_id = pkg_json_member(entry, "class");
     const struct pkg_json_value* subclass = pkg_json_member(entry, "subclass");
-    const struct pkg_json_value* prog_if = pkg_json_member(entry, "prog-if");
+    const struct pkg_json_value* prog_if  = pkg_json_member(entry, "prog-if");
 
     if (vendor != NULL &&
-        parse_drive_uint(vendor, 0xFFFF, 4, drive->vendor, sizeof drive->vendor,
-                         "vendor", error, error_size) != 0)
+        parse_drive_uint(vendor, 0xFFFF, 4, drive->vendor, sizeof drive->vendor, "vendor",
+                         error, error_size) != 0)
         return -1;
 
     if (device != NULL &&
-        parse_drive_uint(device, 0xFFFF, 4, drive->device, sizeof drive->device,
-                         "device", error, error_size) != 0)
+        parse_drive_uint(device, 0xFFFF, 4, drive->device, sizeof drive->device, "device",
+                         error, error_size) != 0)
         return -1;
 
     if (class_id != NULL &&
@@ -262,7 +263,7 @@ static int parse_drives(const struct pkg_json_value* list,
         if (grown == NULL)
             return fail(error, error_size, "out of memory");
 
-        version->drives                        = grown;
+        version->drives                         = grown;
         version->drives[version->drive_count++] = drive;
     }
 
@@ -731,11 +732,11 @@ int pkg_index_write(const struct pkg_index* index, const char* path, char* error
 
                     fputs("\"", file);
 
-#define WRITE_DRIVE_FIELD(name, field)                                             \
-    if (!failed && drive->field[0] != '\0') {                                      \
-        fputs(", \"" name "\": \"", file);                                      \
-        failed = write_escaped(file, drive->field) != 0;                           \
-        fputs("\"", file);                                                        \
+#define WRITE_DRIVE_FIELD(name, field)                   \
+    if (!failed && drive->field[0] != '\0') {            \
+        fputs(", \"" name "\": \"", file);               \
+        failed = write_escaped(file, drive->field) != 0; \
+        fputs("\"", file);                               \
     }
 
                     WRITE_DRIVE_FIELD("vendor", vendor)
